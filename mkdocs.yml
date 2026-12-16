@@ -52,6 +52,8 @@ nav:
       - Document IDs: concepts/document-ids.md
       - Storage model: concepts/storage.md
   - Python API: reference/api.md
-  - Specs: specs/index.md
+  - Specs:
+      - Overview: specs/index.md
+      - Matching: specs/matching.md
   - Development: development.md
   - Plan: plan.md

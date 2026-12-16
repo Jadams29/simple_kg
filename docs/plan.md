@@ -18,7 +18,7 @@
 ## Identity and matching
 - One normalise() everywhere: unify dashes/spaces, collapse whitespace, UPPERCASE, strip revision suffix (configurable pattern).
 - A PDF's own ID = the single rule match in its filename; if none (or several), the filename stem is used and flagged in the run report.
-- One ID = one label. Overlapping matches on a page: longest span wins, ties go to the first rule. Label clashes across PDFs: first rule wins, logged to a conflicts table.
+- Labels belong to references. Same-label overlaps: longest span wins, ties go to the first rule. Different labels matching the same text: both entries kept and reported as label overlaps (logged, printed, stored).
 - Self-references dropped; query input goes through normalise().
 - Details: title, author, creation/modified dates, page count, path (PyMuPDF metadata).
 
