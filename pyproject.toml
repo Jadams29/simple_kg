@@ -1,0 +1,66 @@
+[project]
+name = "simple-kg"
+version = "0.1.0"
+description = "Extract document-to-document references from PDFs into a queryable SQLite graph."
+readme = "README.md"
+authors = [
+    { name = "Josh Adams", email = "38890445+Jadams29@users.noreply.github.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "pymupdf>=1.26,<2",
+    "typer>=0.29.4",
+]
+
+[project.scripts]
+simple-kg = "simple_kg.cli:app"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[dependency-groups]
+dev = [
+    "hypothesis>=6.177.0",
+    "mypy>=2.5.0",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.7",
+]
+docs = [
+    "mkdocs>=1.6.1",
+    "mkdocs-material>=9.8.2",
+    "mkdocstrings[python]>=1.0.8",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "D"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["D"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+files = ["src", "tests"]
+# PyMuPDF ships py.typed but leaves most functions unannotated.
+untyped_calls_exclude = ["pymupdf"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers -m 'not slow'"
+markers = ["slow: long-running benchmarks, excluded by default"]
+
+[tool.coverage.run]
+source = ["simple_kg"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true

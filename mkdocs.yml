@@ -1,0 +1,57 @@
+# mkdocs.yml
+site_name: simple-kg
+site_description: Extract document-to-document references from PDFs into a queryable SQLite graph.
+repo_name: simple_kg
+docs_dir: docs
+strict: true
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - navigation.top
+    - content.code.copy
+    - search.highlight
+  palette:
+    - scheme: default
+      toggle: {icon: material/brightness-7, name: Dark mode}
+    - scheme: slate
+      toggle: {icon: material/brightness-4, name: Light mode}
+
+plugins:
+  - search
+  - mkdocstrings:
+      handlers:
+        python:
+          paths: [src]
+          options:
+            docstring_style: google
+            show_source: false
+            members_order: source
+            show_root_heading: true
+
+markdown_extensions:
+  - admonition
+  - pymdownx.details
+  - pymdownx.superfences
+  - pymdownx.highlight
+  - pymdownx.inlinehilite
+  - toc:
+      permalink: true
+
+nav:
+  - Home: index.md
+  - Getting started: getting-started.md
+  - User guide:
+      - Rules file: guide/rules.md
+      - Ingest and update: guide/ingest-update.md
+      - Querying: guide/querying.md
+      - Graph viewer: guide/viewer.md
+      - CLI reference: guide/cli.md
+  - Concepts:
+      - Document IDs: concepts/document-ids.md
+      - Storage model: concepts/storage.md
+  - Python API: reference/api.md
+  - Specs: specs/index.md
+  - Development: development.md
+  - Plan: plan.md
