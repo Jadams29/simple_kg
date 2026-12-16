@@ -8,6 +8,7 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = [
+    "pebble>=5.2.3",
     "pydantic>=2.14.4",
     "pymupdf>=1.26,<2",
     "pyyaml>=6.0.5",
@@ -56,7 +57,8 @@ python_version = "3.12"
 strict = true
 files = ["src", "tests"]
 # PyMuPDF ships py.typed but leaves most functions unannotated.
-untyped_calls_exclude = ["pymupdf"]
+# pebble leaves ProcessPool.stop/join unannotated.
+untyped_calls_exclude = ["pymupdf", "pebble"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

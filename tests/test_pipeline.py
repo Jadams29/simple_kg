@@ -27,12 +27,26 @@ def store(tmp_path: Path) -> Store:
     return Store(tmp_path / "simple_kg.db")
 
 
-def ingest(store: Store, root: Path, rules: RuleSet = RULES, **kw: bool) -> RunSummary:
-    return run_pipeline(store, rules, [root], command="ingest", **kw)
+def ingest(
+    store: Store,
+    root: Path,
+    rules: RuleSet = RULES,
+    *,
+    force: bool = False,
+    reprocess: bool = False,
+) -> RunSummary:
+    return run_pipeline(store, rules, [root], command="ingest", force=force, reprocess=reprocess)
 
 
-def update(store: Store, root: Path, rules: RuleSet = RULES, **kw: bool) -> RunSummary:
-    return run_pipeline(store, rules, [root], command="update", **kw)
+def update(
+    store: Store,
+    root: Path,
+    rules: RuleSet = RULES,
+    *,
+    force: bool = False,
+    reprocess: bool = False,
+) -> RunSummary:
+    return run_pipeline(store, rules, [root], command="update", force=force, reprocess=reprocess)
 
 
 @pytest.fixture

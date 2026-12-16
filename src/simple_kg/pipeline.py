@@ -6,22 +6,28 @@ Behaviour is defined in docs/specs/storage.md §5.
 
 import hashlib
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Iterator, Sequence
+from concurrent.futures import Future, as_completed
+from concurrent.futures import TimeoutError as FutureTimeoutError
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
+
+from pebble import ProcessExpired, ProcessPool
 
 from simple_kg.extract import SkippedPdf, extract_pdf
 from simple_kg.matching import LabelOverlap, OwnId, RuleSet, match_page, own_id
 from simple_kg.store import EdgeData, ProcessedFile, Store
 
 Command = Literal["ingest", "update"]
+Progress = Callable[[int, int], None]
 
 _SKIP_NAMES = {
     "password_protected": "protected",
     "corrupt": "corrupt",
     "unreadable": "unreadable",
     "timeout": "timed out",
+    "error": "reader errors",
 }
 _HASH_CHUNK = 1 << 20
 
@@ -180,6 +186,10 @@ def run_pipeline(
     command: Command,
     force: bool = False,
     reprocess: bool = False,
+    workers: int = 1,
+    file_timeout: float | None = None,
+    progress: Progress | None = None,
+    worker: "Callable[[Path, OwnId, RuleSet], FileOutcome] | None" = None,
 ) -> RunSummary:
     """Run ingest or update over some folders (spec §5).
 
@@ -190,6 +200,10 @@ def run_pipeline(
         command: "update" also marks files missing under the roots.
         force: Re-process files even if unchanged.
         reprocess: Allow (and apply) a change of rules.
+        workers: Reader processes. With 1 and no file_timeout, files are read in this process.
+        file_timeout: Seconds before a file's reader is killed and the file reported as "timeout".
+        progress: Called as progress(done, total) after each file is handled.
+        worker: Replacement for process_file (tests only); must be importable by worker processes.
 
     Returns:
         The run summary.
@@ -215,15 +229,61 @@ def run_pipeline(
         store.add_root(root)
 
     files = sorted({path for root in resolved for path in discover_pdfs(root)})
-    for path, own in _pick_winners(files, rules, summary):
-        if force or reprocess or _changed(store, path, own.id, current, summary):
-            _record(store, process_file(path, own, rules), summary)
+    work = [
+        (path, own)
+        for path, own in _pick_winners(files, rules, summary)
+        if force or reprocess or _changed(store, path, own.id, current, summary)
+    ]
+    outcomes = _outcomes(work, rules, workers, file_timeout, worker or process_file)
+    for done, outcome in enumerate(outcomes, start=1):
+        _record(store, outcome, summary)
+        if progress is not None:
+            progress(done, len(work))
     if command == "update":
         _mark_missing(store, resolved, files, summary)
     summary.stale_roots = _stale_roots(store, current)
     store.add_issues(summary.run_id, [(i.path, i.kind, i.detail) for i in summary.issues])
     store.finish_run(summary.run_id, summary.counts())
     return summary
+
+
+def _outcomes(
+    work: list[tuple[Path, OwnId]],
+    rules: RuleSet,
+    workers: int,
+    file_timeout: float | None,
+    worker: Callable[[Path, OwnId, RuleSet], FileOutcome],
+) -> Iterator[FileOutcome]:
+    """Yield one outcome per file, reading in a process pool when asked.
+
+    Pool results arrive in any order; the caller stores each one in this (single writer) process.
+    """
+    if workers <= 1 and file_timeout is None:
+        for path, own in work:
+            yield worker(path, own, rules)
+        return
+    pool = ProcessPool(max_workers=max(1, workers))
+    try:
+        futures: dict[Future[FileOutcome], Path] = {
+            pool.schedule(worker, args=(path, own, rules), timeout=file_timeout): path
+            for path, own in work
+        }
+        for future in as_completed(futures):
+            path = futures[future]
+            try:
+                yield future.result()
+            except FutureTimeoutError:
+                detail = f"reading took longer than {file_timeout} s"
+                yield FileOutcome(path, SkippedPdf(path, "timeout", detail), [])
+            except ProcessExpired as exc:
+                detail = f"reader process crashed (exit code {exc.exitcode})"
+                yield FileOutcome(path, SkippedPdf(path, "error", detail), [])
+            except Exception as exc:  # one bad file must not stop a 40k-file run
+                detail = f"{type(exc).__name__}: {exc}"
+                yield FileOutcome(path, SkippedPdf(path, "error", detail), [])
+    finally:
+        pool.stop()
+        pool.join()
 
 
 def _pick_winners(

@@ -26,7 +26,7 @@ _PDF_DATE = regex.compile(
     r"(?:(Z)(?:00'?00'?)?|([+-])(\d{2})'?(\d{2})?'?)?$"
 )
 
-SkipReason = Literal["password_protected", "corrupt", "unreadable"]
+SkipReason = Literal["password_protected", "corrupt", "unreadable", "timeout", "error"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,7 +69,8 @@ class SkippedPdf:
 
     Attributes:
         path: The PDF file.
-        reason: "password_protected", "corrupt" or "unreadable".
+        reason: "password_protected", "corrupt", "unreadable", or (set by the pipeline)
+            "timeout" / "error" when the reader process ran too long or failed.
         detail: Underlying error message, for the run report.
     """
 
