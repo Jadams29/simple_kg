@@ -1,0 +1,480 @@
+# src/simple_kg/store.py
+"""SQLite storage for the document-reference graph.
+
+Behaviour is defined in docs/specs/storage.md; section numbers below refer to it.
+"""
+
+import json
+import sqlite3
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from types import TracebackType
+from typing import Any, Self, cast
+
+from simple_kg.extract import PdfMetadata
+from simple_kg.matching import LabelOverlap, OwnId
+from simple_kg.models import DocumentDetails, DocumentStatus, Reference, ReferencedIn
+
+SCHEMA_VERSION = 1
+
+_SCHEMA_V1 = """
+CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE roots (path TEXT PRIMARY KEY, added_at TEXT NOT NULL);
+CREATE TABLE documents (
+    id TEXT PRIMARY KEY,
+    status TEXT NOT NULL CHECK (status IN ('ingested', 'referenced')),
+    own_labels TEXT NOT NULL DEFAULT '[]',
+    path TEXT,
+    title TEXT,
+    author TEXT,
+    created TEXT,
+    modified TEXT,
+    page_count INTEGER,
+    own_id_fallback INTEGER NOT NULL DEFAULT 0,
+    ingested_at TEXT
+);
+CREATE TABLE files (
+    path TEXT PRIMARY KEY,
+    doc_id TEXT NOT NULL REFERENCES documents(id),
+    size INTEGER NOT NULL,
+    mtime_ns INTEGER NOT NULL,
+    sha256 TEXT NOT NULL,
+    rules_hash TEXT NOT NULL,
+    present INTEGER NOT NULL DEFAULT 1,
+    last_run_id INTEGER
+);
+CREATE INDEX files_doc_id ON files(doc_id);
+CREATE TABLE edges (
+    source_id TEXT NOT NULL REFERENCES documents(id),
+    target_id TEXT NOT NULL REFERENCES documents(id),
+    label TEXT NOT NULL,
+    pages TEXT NOT NULL,
+    count INTEGER NOT NULL,
+    PRIMARY KEY (source_id, target_id, label)
+) WITHOUT ROWID;
+CREATE INDEX edges_target_id ON edges(target_id);
+CREATE TABLE label_overlaps (
+    source_id TEXT NOT NULL REFERENCES documents(id),
+    page INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    labels TEXT NOT NULL,
+    rule_indexes TEXT NOT NULL
+);
+CREATE INDEX label_overlaps_source_id ON label_overlaps(source_id);
+CREATE TABLE runs (
+    run_id INTEGER PRIMARY KEY,
+    command TEXT NOT NULL,
+    root TEXT,
+    started_at TEXT NOT NULL,
+    finished_at TEXT,
+    rules_hash TEXT,
+    counts TEXT NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL CHECK (status IN ('interrupted', 'completed'))
+);
+CREATE TABLE run_issues (
+    run_id INTEGER NOT NULL REFERENCES runs(run_id),
+    path TEXT,
+    kind TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX run_issues_run_id ON run_issues(run_id);
+"""
+
+# Schema version -> script that upgrades from the previous version.
+_MIGRATIONS: dict[int, str] = {1: _SCHEMA_V1}
+
+
+class StoreError(RuntimeError):
+    """Raised when the database cannot be used (e.g. created by a newer version)."""
+
+
+@dataclass(frozen=True, slots=True)
+class EdgeData:
+    """One outgoing reference of a processed file.
+
+    Attributes:
+        target_id: Normalised ID of the referenced document.
+        label: Rule label.
+        pages: Sorted, unique 1-based pages.
+        count: Total occurrences across those pages.
+    """
+
+    target_id: str
+    label: str
+    pages: tuple[int, ...]
+    count: int
+
+
+@dataclass(frozen=True, slots=True)
+class ProcessedFile:
+    """Everything needed to store one processed PDF (spec §4).
+
+    Attributes:
+        path: Absolute path of the PDF.
+        own: The PDF's own ID and labels.
+        metadata: PDF details.
+        size: File size in bytes.
+        mtime_ns: Modification time in nanoseconds.
+        sha256: Hex SHA-256 of the file contents.
+        rules_hash: Hash of the rules used.
+        edges: Outgoing references.
+        overlaps: Page-level label overlaps.
+    """
+
+    path: Path
+    own: OwnId
+    metadata: PdfMetadata
+    size: int
+    mtime_ns: int
+    sha256: str
+    rules_hash: str
+    edges: list[EdgeData]
+    overlaps: list[LabelOverlap]
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def _iso(value: datetime | None) -> str | None:
+    return value.isoformat() if value else None
+
+
+class Store:
+    """The SQLite file holding the graph. Use one Store per process; one writer at a time."""
+
+    def __init__(self, path: str | Path) -> None:
+        """Open (creating or migrating) the database.
+
+        Args:
+            path: SQLite file path.
+
+        Raises:
+            StoreError: If the file was created by a newer schema version.
+        """
+        self.path = Path(path)
+        self._conn = sqlite3.connect(self.path, isolation_level=None)
+        self._conn.row_factory = sqlite3.Row
+        self._conn.execute("PRAGMA journal_mode = WAL")
+        self._conn.execute("PRAGMA foreign_keys = ON")
+        self._conn.execute("PRAGMA synchronous = NORMAL")
+        try:
+            self._migrate()
+        except Exception:
+            self._conn.close()
+            raise
+
+    # -- lifecycle ---------------------------------------------------------------
+
+    def close(self) -> None:
+        """Close the database connection."""
+        self._conn.close()
+
+    def __enter__(self) -> Self:
+        """Return the store for use in a with-block."""
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        """Close the store."""
+        self.close()
+
+    @property
+    def schema_version(self) -> int:
+        """The schema version stored in PRAGMA user_version."""
+        return int(self.pragma("user_version"))
+
+    def pragma(self, name: str) -> Any:
+        """Return the value of a PRAGMA (for diagnostics and tests).
+
+        Args:
+            name: PRAGMA name, e.g. "journal_mode".
+        """
+        if not name.isidentifier():
+            raise ValueError(f"invalid pragma name: {name!r}")
+        return self._conn.execute(f"PRAGMA {name}").fetchone()[0]
+
+    def _migrate(self) -> None:
+        version = self.schema_version
+        if version > SCHEMA_VERSION:
+            raise StoreError(
+                f"{self.path} was created by a newer simple-kg (schema {version}, "
+                f"this version supports {SCHEMA_VERSION}); upgrade simple-kg"
+            )
+        for target in range(version + 1, SCHEMA_VERSION + 1):
+            self._conn.executescript(
+                f"BEGIN; {_MIGRATIONS[target]} PRAGMA user_version = {target}; COMMIT;"
+            )
+
+    @contextmanager
+    def _transaction(self) -> Iterator[sqlite3.Connection]:
+        self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            yield self._conn
+        except BaseException:
+            self._conn.execute("ROLLBACK")
+            raise
+        self._conn.execute("COMMIT")
+
+    # -- settings ------------------------------------------------------------------
+
+    def get_setting(self, key: str) -> str | None:
+        """Return a stored setting, or None.
+
+        Args:
+            key: Setting name, e.g. "rules_hash".
+        """
+        row = self._conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+        return None if row is None else str(row["value"])
+
+    def set_setting(self, key: str, value: str) -> None:
+        """Store a setting.
+
+        Args:
+            key: Setting name.
+            value: Setting value.
+        """
+        self._conn.execute(
+            "INSERT INTO settings (key, value) VALUES (?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (key, value),
+        )
+
+    # -- writes (spec §4, §5) ------------------------------------------------------
+
+    def apply_file(self, processed: ProcessedFile) -> None:
+        """Store one processed PDF in a single transaction (spec §4).
+
+        Replaces the document's details, outgoing edges and page overlaps; incoming edges are not
+        touched. On any error nothing changes.
+
+        Args:
+            processed: The processed file.
+        """
+        doc_id = processed.own.id
+        meta = processed.metadata
+        with self._transaction() as conn:
+            old_targets = self._targets_of(doc_id)
+            conn.execute(
+                """
+                INSERT INTO documents (id, status, own_labels, path, title, author, created,
+                                       modified, page_count, own_id_fallback, ingested_at)
+                VALUES (?, 'ingested', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    status = 'ingested', own_labels = excluded.own_labels, path = excluded.path,
+                    title = excluded.title, author = excluded.author, created = excluded.created,
+                    modified = excluded.modified, page_count = excluded.page_count,
+                    own_id_fallback = excluded.own_id_fallback, ingested_at = excluded.ingested_at
+                """,
+                (
+                    doc_id,
+                    json.dumps(list(processed.own.labels)),
+                    str(processed.path),
+                    meta.title,
+                    meta.author,
+                    _iso(meta.created),
+                    _iso(meta.modified),
+                    meta.page_count,
+                    int(processed.own.fallback),
+                    _now(),
+                ),
+            )
+            conn.execute("DELETE FROM edges WHERE source_id = ?", (doc_id,))
+            conn.execute("DELETE FROM label_overlaps WHERE source_id = ?", (doc_id,))
+            conn.executemany(
+                "INSERT OR IGNORE INTO documents (id, status) VALUES (?, 'referenced')",
+                [(edge.target_id,) for edge in processed.edges],
+            )
+            conn.executemany(
+                "INSERT INTO edges (source_id, target_id, label, pages, count) "
+                "VALUES (?, ?, ?, ?, ?)",
+                [
+                    (doc_id, e.target_id, e.label, json.dumps(list(e.pages)), e.count)
+                    for e in processed.edges
+                ],
+            )
+            conn.executemany(
+                "INSERT INTO label_overlaps (source_id, page, text, labels, rule_indexes) "
+                "VALUES (?, ?, ?, ?, ?)",
+                [
+                    (doc_id, o.page, o.text, json.dumps(o.labels), json.dumps(o.rule_indexes))
+                    for o in processed.overlaps
+                ],
+            )
+            conn.execute(
+                """
+                INSERT INTO files (path, doc_id, size, mtime_ns, sha256, rules_hash, present)
+                VALUES (?, ?, ?, ?, ?, ?, 1)
+                ON CONFLICT(path) DO UPDATE SET
+                    doc_id = excluded.doc_id, size = excluded.size, mtime_ns = excluded.mtime_ns,
+                    sha256 = excluded.sha256, rules_hash = excluded.rules_hash, present = 1
+                """,
+                (
+                    str(processed.path),
+                    doc_id,
+                    processed.size,
+                    processed.mtime_ns,
+                    processed.sha256,
+                    processed.rules_hash,
+                ),
+            )
+            self._delete_orphans(old_targets)
+
+    def remove(self, doc_id: str) -> bool:
+        """Remove a document's own data (spec §5 remove).
+
+        Args:
+            doc_id: Exact (already normalised) document ID.
+
+        Returns:
+            True if the document existed.
+        """
+        with self._transaction() as conn:
+            if conn.execute("SELECT 1 FROM documents WHERE id = ?", (doc_id,)).fetchone() is None:
+                return False
+            old_targets = self._targets_of(doc_id)
+            conn.execute("DELETE FROM edges WHERE source_id = ?", (doc_id,))
+            conn.execute("DELETE FROM label_overlaps WHERE source_id = ?", (doc_id,))
+            conn.execute("DELETE FROM files WHERE doc_id = ?", (doc_id,))
+            conn.execute(
+                """
+                UPDATE documents SET status = 'referenced', own_labels = '[]', path = NULL,
+                    title = NULL, author = NULL, created = NULL, modified = NULL,
+                    page_count = NULL, own_id_fallback = 0, ingested_at = NULL
+                WHERE id = ?
+                """,
+                (doc_id,),
+            )
+            self._delete_orphans([*old_targets, doc_id])
+            return True
+
+    def _targets_of(self, doc_id: str) -> list[str]:
+        rows = self._conn.execute("SELECT target_id FROM edges WHERE source_id = ?", (doc_id,))
+        return [str(row["target_id"]) for row in rows]
+
+    def _delete_orphans(self, candidates: Iterable[str]) -> None:
+        """Delete never-ingested documents with no edges, among the given candidates (§4.5)."""
+        self._conn.executemany(
+            """
+            DELETE FROM documents
+            WHERE id = ? AND status = 'referenced'
+              AND NOT EXISTS (SELECT 1 FROM edges WHERE target_id = documents.id)
+              AND NOT EXISTS (SELECT 1 FROM edges WHERE source_id = documents.id)
+              AND NOT EXISTS (SELECT 1 FROM files WHERE doc_id = documents.id)
+            """,
+            [(doc_id,) for doc_id in set(candidates)],
+        )
+
+    # -- queries ---------------------------------------------------------------------
+
+    def document_ids(self) -> list[str]:
+        """Return every document ID, sorted."""
+        rows = self._conn.execute("SELECT id FROM documents ORDER BY id")
+        return [str(row["id"]) for row in rows]
+
+    def references_from(self, doc_id: str, *, label: str | None = None) -> list[Reference]:
+        """Return the outgoing references of a document, sorted by target then label.
+
+        Args:
+            doc_id: Exact document ID.
+            label: Only this label, if given.
+        """
+        sql = "SELECT target_id, label, pages FROM edges WHERE source_id = ?"
+        params: list[str] = [doc_id]
+        if label is not None:
+            sql += " AND label = ?"
+            params.append(label)
+        rows = self._conn.execute(sql + " ORDER BY target_id, label", params)
+        return [
+            Reference(row["target_id"], row["label"], tuple(json.loads(row["pages"])))
+            for row in rows
+        ]
+
+    def referenced_by(self, doc_id: str, *, label: str | None = None) -> list[ReferencedIn]:
+        """Return the documents referencing a document, sorted by source then label.
+
+        Args:
+            doc_id: Exact document ID.
+            label: Only this label, if given.
+        """
+        sql = "SELECT source_id, label, pages FROM edges WHERE target_id = ?"
+        params: list[str] = [doc_id]
+        if label is not None:
+            sql += " AND label = ?"
+            params.append(label)
+        rows = self._conn.execute(sql + " ORDER BY source_id, label", params)
+        return [
+            ReferencedIn(row["source_id"], row["label"], tuple(json.loads(row["pages"])))
+            for row in rows
+        ]
+
+    def _labels(self, doc_id: str, own_labels: str) -> tuple[str, ...]:
+        incoming = self._conn.execute(
+            "SELECT DISTINCT label FROM edges WHERE target_id = ?", (doc_id,)
+        )
+        labels = set(json.loads(own_labels)) | {str(row["label"]) for row in incoming}
+        return tuple(sorted(labels))
+
+    def document(self, doc_id: str) -> DocumentDetails | None:
+        """Return a document's details, or None if unknown.
+
+        Args:
+            doc_id: Exact document ID.
+        """
+        row = self._conn.execute("SELECT * FROM documents WHERE id = ?", (doc_id,)).fetchone()
+        if row is None:
+            return None
+        return DocumentDetails(
+            id=row["id"],
+            labels=self._labels(row["id"], row["own_labels"]),
+            status=cast(DocumentStatus, row["status"]),
+            path=Path(row["path"]) if row["path"] else None,
+            title=row["title"],
+            author=row["author"],
+            created=datetime.fromisoformat(row["created"]) if row["created"] else None,
+            modified=datetime.fromisoformat(row["modified"]) if row["modified"] else None,
+            page_count=row["page_count"],
+        )
+
+    def multi_label_documents(self) -> list[tuple[str, tuple[str, ...]]]:
+        """Return document-level label overlaps: IDs seen with more than one label."""
+        rows = self._conn.execute(
+            """
+            WITH labels(id, label) AS (
+                SELECT d.id, j.value FROM documents d, json_each(d.own_labels) j
+                UNION
+                SELECT target_id, label FROM edges
+            )
+            SELECT id, json_group_array(label) AS labels FROM labels
+            GROUP BY id HAVING count(*) > 1 ORDER BY id
+            """
+        )
+        return [(str(row["id"]), tuple(sorted(json.loads(row["labels"])))) for row in rows]
+
+    def page_overlaps(self, doc_id: str) -> list[LabelOverlap]:
+        """Return the page-level label overlaps stored for a document.
+
+        Args:
+            doc_id: Exact document ID.
+        """
+        rows = self._conn.execute(
+            "SELECT page, text, labels, rule_indexes FROM label_overlaps "
+            "WHERE source_id = ? ORDER BY page, rowid",
+            (doc_id,),
+        )
+        return [
+            LabelOverlap(
+                page=row["page"],
+                text=row["text"],
+                labels=tuple(json.loads(row["labels"])),
+                rule_indexes=tuple(json.loads(row["rule_indexes"])),
+            )
+            for row in rows
+        ]

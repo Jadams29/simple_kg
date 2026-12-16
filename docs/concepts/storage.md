@@ -1,8 +1,8 @@
 <!-- docs/concepts/storage.md -->
 # Storage model
 
-!!! note "Planned"
-    This feature is designed but not implemented yet. See the [plan](../plan.md) for status.
+!!! note "Status"
+    The store is implemented; the ingest/update commands that drive it are planned. Full behaviour: [storage spec](../specs/storage.md).
 
 One SQLite file (default `./simple_kg.db` in the working directory):
 
