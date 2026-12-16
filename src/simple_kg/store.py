@@ -6,7 +6,7 @@ Behaviour is defined in docs/specs/storage.md; section numbers below refer to it
 
 import json
 import sqlite3
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -133,6 +133,29 @@ class ProcessedFile:
     rules_hash: str
     edges: list[EdgeData]
     overlaps: list[LabelOverlap]
+
+
+@dataclass(frozen=True, slots=True)
+class FileRecord:
+    """What the database knows about one PDF file.
+
+    Attributes:
+        path: Absolute path as stored.
+        doc_id: Document the file was processed as.
+        size: Size in bytes when last seen.
+        mtime_ns: Modification time when last seen.
+        sha256: Contents hash when last processed.
+        rules_hash: Rules hash used when last processed.
+        present: False once an update found it missing.
+    """
+
+    path: str
+    doc_id: str
+    size: int
+    mtime_ns: int
+    sha256: str
+    rules_hash: str
+    present: bool
 
 
 def _now() -> str:
@@ -371,6 +394,159 @@ class Store:
             """,
             [(doc_id,) for doc_id in set(candidates)],
         )
+
+    # -- files, roots and runs (spec §5) ------------------------------------------------
+
+    def file_record(self, path: Path) -> FileRecord | None:
+        """Return what is stored about a PDF file, or None if never processed.
+
+        Args:
+            path: Absolute PDF path.
+        """
+        row = self._conn.execute("SELECT * FROM files WHERE path = ?", (str(path),)).fetchone()
+        if row is None:
+            return None
+        return FileRecord(
+            path=row["path"],
+            doc_id=row["doc_id"],
+            size=row["size"],
+            mtime_ns=row["mtime_ns"],
+            sha256=row["sha256"],
+            rules_hash=row["rules_hash"],
+            present=bool(row["present"]),
+        )
+
+    def document_path(self, doc_id: str) -> str | None:
+        """Return the file last processed for a document, or None.
+
+        Args:
+            doc_id: Exact document ID.
+        """
+        row = self._conn.execute("SELECT path FROM documents WHERE id = ?", (doc_id,)).fetchone()
+        return None if row is None or row["path"] is None else str(row["path"])
+
+    def touch_file(self, path: Path, size: int, mtime_ns: int) -> None:
+        """Record a new size/mtime for a file whose contents did not change.
+
+        Args:
+            path: Absolute PDF path.
+            size: File size in bytes.
+            mtime_ns: Modification time in nanoseconds.
+        """
+        self._conn.execute(
+            "UPDATE files SET size = ?, mtime_ns = ? WHERE path = ?", (size, mtime_ns, str(path))
+        )
+
+    def restore_file(self, path: Path) -> None:
+        """Mark a previously missing, unchanged file as present again.
+
+        Args:
+            path: Absolute PDF path.
+        """
+        with self._transaction() as conn:
+            conn.execute("UPDATE files SET present = 1 WHERE path = ?", (str(path),))
+            conn.execute(
+                "UPDATE documents SET status = 'ingested' WHERE path = ? AND status = 'referenced'",
+                (str(path),),
+            )
+
+    def mark_missing(self, path: str) -> None:
+        """Mark a file as missing; its document becomes 'referenced' if this was its file.
+
+        Args:
+            path: Absolute PDF path as stored.
+        """
+        with self._transaction() as conn:
+            conn.execute("UPDATE files SET present = 0 WHERE path = ?", (path,))
+            conn.execute("UPDATE documents SET status = 'referenced' WHERE path = ?", (path,))
+
+    def present_files(self) -> list[str]:
+        """Return the paths of all files currently marked present."""
+        rows = self._conn.execute("SELECT path FROM files WHERE present = 1 ORDER BY path")
+        return [str(row["path"]) for row in rows]
+
+    def stale_files(self, rules_hash: str) -> list[str]:
+        """Return present files processed with different rules.
+
+        Args:
+            rules_hash: The current rules hash.
+        """
+        rows = self._conn.execute(
+            "SELECT path FROM files WHERE present = 1 AND rules_hash != ? ORDER BY path",
+            (rules_hash,),
+        )
+        return [str(row["path"]) for row in rows]
+
+    def has_files(self) -> bool:
+        """Return True if any PDF has been processed into this database."""
+        return self._conn.execute("SELECT 1 FROM files LIMIT 1").fetchone() is not None
+
+    def add_root(self, path: Path) -> None:
+        """Record a folder as ingested.
+
+        Args:
+            path: Absolute folder (or file) path.
+        """
+        self._conn.execute(
+            "INSERT OR IGNORE INTO roots (path, added_at) VALUES (?, ?)", (str(path), _now())
+        )
+
+    def roots(self) -> list[Path]:
+        """Return every recorded root, sorted."""
+        rows = self._conn.execute("SELECT path FROM roots ORDER BY path")
+        return [Path(row["path"]) for row in rows]
+
+    def start_run(self, command: str, roots: Sequence[Path], rules_hash: str) -> int:
+        """Create a run record with status 'interrupted' and return its ID.
+
+        Args:
+            command: "ingest" or "update".
+            roots: Folders the run covers.
+            rules_hash: Rules hash in use.
+        """
+        cursor = self._conn.execute(
+            "INSERT INTO runs (command, root, started_at, rules_hash, status) "
+            "VALUES (?, ?, ?, ?, 'interrupted')",
+            (command, ";".join(str(r) for r in roots), _now(), rules_hash),
+        )
+        return int(cursor.lastrowid or 0)
+
+    def add_issues(self, run_id: int, issues: Iterable[tuple[str | None, str, str]]) -> None:
+        """Store reportable issues for a run.
+
+        Args:
+            run_id: The run.
+            issues: (path, kind, detail) tuples.
+        """
+        self._conn.executemany(
+            "INSERT INTO run_issues (run_id, path, kind, detail) VALUES (?, ?, ?, ?)",
+            [(run_id, path, kind, detail) for path, kind, detail in issues],
+        )
+
+    def finish_run(self, run_id: int, counts: Mapping[str, int]) -> None:
+        """Mark a run completed with its counters.
+
+        Args:
+            run_id: The run.
+            counts: Counter name to value.
+        """
+        self._conn.execute(
+            "UPDATE runs SET finished_at = ?, counts = ?, status = 'completed' WHERE run_id = ?",
+            (_now(), json.dumps(dict(counts)), run_id),
+        )
+
+    def run_status(self, run_id: int) -> tuple[str, dict[str, int]]:
+        """Return a run's status and counters.
+
+        Args:
+            run_id: The run.
+        """
+        row = self._conn.execute(
+            "SELECT status, counts FROM runs WHERE run_id = ?", (run_id,)
+        ).fetchone()
+        if row is None:
+            raise KeyError(run_id)
+        return str(row["status"]), dict(json.loads(row["counts"]))
 
     # -- queries ---------------------------------------------------------------------
 
