@@ -7,9 +7,10 @@ Method bodies are filled in by later plan steps; signatures are the contract.
 from pathlib import Path
 from typing import Literal
 
+from simple_kg.config import DEFAULT_DB_PATH
 from simple_kg.models import DocumentDetails, Reference, ReferencedIn
 
-DEFAULT_DB_PATH = Path("simple_kg.db")
+__all__ = ["DEFAULT_DB_PATH", "KnowledgeGraph"]
 
 
 class KnowledgeGraph:
