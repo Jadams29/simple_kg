@@ -8,7 +8,10 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = [
+    "pydantic>=2.14.4",
     "pymupdf>=1.26,<2",
+    "pyyaml>=6.0.5",
+    "regex>=2026.12.10",
     "typer>=0.29.4",
 ]
 
@@ -26,6 +29,8 @@ dev = [
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
     "ruff>=0.17.7",
+    "types-pyyaml>=6.0.12.20261216",
+    "types-regex>=2026.12.10.20261216",
 ]
 docs = [
     "mkdocs>=1.6.1",

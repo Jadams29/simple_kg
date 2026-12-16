@@ -45,7 +45,7 @@ class DocumentDetails:
 
     Attributes:
         id: Normalised document ID.
-        label: Rule label of the document.
+        labels: Rule labels the document has been seen with (normally one).
         status: "ingested" if its PDF is present, otherwise "referenced".
         path: Path of the PDF last processed for this ID, if any.
         title: PDF title metadata, if any.
@@ -56,7 +56,7 @@ class DocumentDetails:
     """
 
     id: str
-    label: str
+    labels: tuple[str, ...]
     status: DocumentStatus
     path: Path | None = None
     title: str | None = None
