@@ -19,3 +19,4 @@ Behaviour:
   documents are untouched.
 - Missing PDFs are never deleted; the document turns "referenced only".
 - Runs are resumable: each file is committed as it finishes.
+- Password-protected, corrupt and unreadable PDFs are ignored and listed in the run report.

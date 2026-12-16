@@ -20,6 +20,9 @@ def make_pdf(tmp_path: Path) -> MakePdf:
         *,
         title: str = "",
         author: str = "",
+        created: str = "",
+        modified: str = "",
+        password: str | None = None,
         directory: Path | None = None,
     ) -> Path:
         target_dir = directory or tmp_path
@@ -29,8 +32,18 @@ def make_pdf(tmp_path: Path) -> MakePdf:
         for text in pages:
             page = doc.new_page()
             page.insert_textbox(pymupdf.Rect(50, 50, 550, 800), text, fontsize=10)
-        doc.set_metadata({"title": title, "author": author})
-        doc.save(path)
+        doc.set_metadata(
+            {"title": title, "author": author, "creationDate": created, "modDate": modified}
+        )
+        if password:
+            doc.save(
+                path,
+                encryption=pymupdf.PDF_ENCRYPT_AES_256,  # type: ignore[attr-defined]  # missing from stubs
+                user_pw=password,
+                owner_pw=password + "-owner",
+            )
+        else:
+            doc.save(path)
         doc.close()
         return path
 
