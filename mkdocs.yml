@@ -55,5 +55,6 @@ nav:
   - Specs:
       - Overview: specs/index.md
       - Matching: specs/matching.md
+      - Storage: specs/storage.md
   - Development: development.md
   - Plan: plan.md
