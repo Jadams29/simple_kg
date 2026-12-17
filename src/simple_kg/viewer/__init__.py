@@ -110,7 +110,7 @@ def embed_json(data: object) -> str:
     return json.dumps(data, ensure_ascii=False, separators=(",", ":")).translate(_JSON_ESCAPES)
 
 
-def render_html(view: GraphView, *, mode: Mode, title: str, meta: str) -> str:
+def render_html(view: GraphView, *, mode: Mode, title: str, meta: dict[str, str]) -> str:
     """Return a standalone interactive HTML page for the graph (spec §4).
 
     The page contains only the given graph, one drawing library (2D or 3D), and makes no
@@ -120,7 +120,7 @@ def render_html(view: GraphView, *, mode: Mode, title: str, meta: str) -> str:
         view: The graph to draw.
         mode: "2d" or "3d".
         title: Page title.
-        meta: One line describing where and when the file was made.
+        meta: Shown in the title block: made (date and time) and source (database name).
 
     Raises:
         ValueError: If mode is not "2d" or "3d".
@@ -154,7 +154,7 @@ def write_html(view: GraphView, out_path: Path, *, mode: Mode, source: Path) -> 
     starts = [node["id"] for node in view.nodes if node["start"]]
     title = "simple-kg: " + ", ".join(starts[:3]) + (" …" if len(starts) > 3 else "")
     made = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M")
-    meta = f"{mode.upper()} graph made {made} from {source.name}"
+    meta = {"made": made, "source": source.name}
     page = render_html(view, mode=mode, title=title, meta=meta)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(page, encoding="utf-8")

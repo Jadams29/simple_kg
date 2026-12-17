@@ -1,31 +1,182 @@
-/* src/simple_kg/viewer/assets/graph.css */
-html, body { margin: 0; height: 100%; font: 14px/1.4 system-ui, "Segoe UI", sans-serif; color: #222; }
-.skg { display: flex; flex-direction: column; height: 100%; min-width: 0; }
-.skg-toolbar { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 8px 12px;
-  border-bottom: 1px solid #ddd; background: #fafafa; }
-.skg-search { display: flex; gap: 4px; }
-.skg-search input { width: 16em; }
-.skg-msg { color: #b00; }
-.skg-count { margin-left: auto; color: #555; }
-.skg-body { flex: 1; display: flex; min-height: 0; position: relative; }
-.skg-side { width: 13em; padding: 8px 12px; border-right: 1px solid #ddd; overflow: auto; }
-.skg-filters { display: flex; flex-direction: column; gap: 4px; }
-.skg-filters strong { margin-top: 8px; }
-.skg-check { display: flex; align-items: center; gap: 6px; cursor: pointer; }
-.skg-swatch { display: inline-block; width: 12px; height: 12px; border-radius: 50%; border: 1px solid #0003; }
-.skg-meta { margin-top: 16px; font-size: 12px; color: #666; word-break: break-word; }
-.skg-stage { flex: 1; min-width: 0; overflow: hidden; }
-.skg-panel { width: 22em; padding: 8px 14px; border-left: 1px solid #ddd; overflow: auto; background: #fff;
-  position: relative; }
-.skg-panel[hidden] { display: none; }
-.skg-panel h2 { margin: 4px 24px 8px 0; font-size: 18px; word-break: break-all; }
-.skg-panel h3 { margin: 14px 0 4px; font-size: 15px; }
-.skg-panel dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 10px; margin: 0; }
-.skg-panel dt { color: #666; }
-.skg-panel dd { margin: 0; word-break: break-word; }
-.skg-close { position: absolute; top: 6px; right: 8px; border: 0; background: none; font-size: 20px; cursor: pointer; }
-.skg-refs { margin: 0; padding-left: 18px; }
-.skg-link { border: 0; background: none; padding: 0; color: #0057a3; text-decoration: underline; cursor: pointer;
-  font: inherit; }
-.skg-more { color: #666; font-style: italic; }
-.skg-none { color: #666; }
+/* src/simple_kg/viewer/assets/graph.css
+   Drafting-sheet look: cool paper, graphite ink, a drawing title block. System fonts only (offline). */
+:root {
+  --paper: #F3F5F7;
+  --paper-raised: #FFFFFF;
+  --grid: #E4E9EE;
+  --grid-major: #D5DCE3;
+  --ink: #1C2B3A;
+  --ink-soft: #5A6B7C;
+  --ink-faint: #8C9AA8;
+  --rule: #C9D2DB;
+  --processed: #1F5FA8;
+  --referenced: #B86B00;
+  --focus: #1F5FA8;
+  --font: Bahnschrift, "DIN Alternate", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--paper); color: var(--ink); }
+body, button, input { font: 14px/1.45 var(--font); font-variant-numeric: tabular-nums; }
+button { color: inherit; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+.skg { position: relative; height: 100%; overflow: hidden; }
+.skg-stage {
+  position: absolute; inset: 0;
+  background-color: var(--paper);
+  background-image:
+    linear-gradient(var(--grid-major) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid-major) 1px, transparent 1px),
+    linear-gradient(var(--grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+  background-size: 160px 160px, 160px 160px, 32px 32px, 32px 32px;
+  background-position: -1px -1px;
+}
+.skg[data-mode="3d"] .skg-stage { background-image: none; }
+.skg.has-sheet .skg-stage { right: 380px; }
+
+/* Floating instruments share one surface style. */
+.skg-find, .skg-layers, .skg-tools, .skg-titleblock, .skg-sheet {
+  position: absolute; background: var(--paper-raised); border: 1px solid var(--rule);
+}
+
+/* Search */
+.skg-find { top: 16px; left: 16px; display: flex; width: 300px; border-radius: 6px; }
+.skg-find input {
+  flex: 1; min-width: 0; border: 0; background: none; padding: 9px 12px; color: var(--ink);
+}
+.skg-find input::placeholder { color: var(--ink-faint); }
+.skg-find input:focus-visible { outline: none; }
+.skg-find:focus-within { border-color: var(--focus); box-shadow: 0 0 0 1px var(--focus); }
+.skg-find button {
+  border: 0; border-left: 1px solid var(--rule); background: none; padding: 0 14px; cursor: pointer;
+  color: var(--ink-soft); border-radius: 0 6px 6px 0;
+}
+.skg-find button:hover { color: var(--ink); background: var(--paper); }
+.skg-find-msg {
+  position: absolute; top: 58px; left: 16px; margin: 0; padding: 6px 10px; border-radius: 4px;
+  background: var(--ink); color: var(--paper-raised); font-size: 13px;
+}
+.skg-find-msg[hidden] { display: none; }
+
+/* Layers: legend and filters in one list */
+.skg-layers { top: 70px; left: 16px; width: 228px; border-radius: 6px; padding: 6px 0 8px; }
+.skg-layers h2 {
+  margin: 8px 14px 4px; font-size: 12px; font-weight: 600; color: var(--ink-soft); letter-spacing: .02em;
+}
+.skg-row {
+  display: grid; grid-template-columns: 22px 1fr auto; align-items: center; gap: 8px;
+  padding: 5px 14px; cursor: pointer; user-select: none;
+}
+.skg-row:hover { background: var(--paper); }
+.skg-row input { position: absolute; opacity: 0; pointer-events: none; }
+.skg-row:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: -2px; }
+.skg-row .skg-n { color: var(--ink-faint); font-size: 13px; }
+.skg-row:has(input:not(:checked)) .skg-name { color: var(--ink-faint); text-decoration: line-through; }
+.skg-row:has(input:not(:checked)) .skg-glyph { opacity: .3; }
+.skg-glyph { justify-self: center; display: block; }
+.skg-glyph.is-processed { width: 12px; height: 12px; border-radius: 50%; background: var(--processed); }
+.skg-glyph.is-referenced { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--referenced); background: var(--paper-raised); }
+.skg-glyph.is-link { width: 20px; height: 2px; background: var(--c); position: relative; }
+.skg-glyph.is-link::after {
+  content: ""; position: absolute; right: -1px; top: -3px;
+  border-left: 6px solid var(--c); border-top: 4px solid transparent; border-bottom: 4px solid transparent;
+}
+.skg-glyph.is-switch {
+  width: 22px; height: 12px; border-radius: 6px; background: var(--rule); position: relative;
+}
+.skg-glyph.is-switch::after {
+  content: ""; position: absolute; top: 2px; left: 2px; width: 8px; height: 8px; border-radius: 50%;
+  background: var(--paper-raised); transition: left .15s;
+}
+.skg-row.is-option:has(input:checked) .skg-glyph.is-switch { background: var(--ink); }
+.skg-row.is-option:has(input:checked) .skg-glyph.is-switch::after { left: 12px; }
+.skg-row.is-option:has(input:not(:checked)) .skg-name { text-decoration: none; color: var(--ink); }
+.skg-row.is-option:has(input:not(:checked)) .skg-glyph { opacity: 1; }
+.skg-divider { height: 1px; background: var(--rule); margin: 8px 14px; }
+
+/* Tools */
+.skg-tools { left: 16px; bottom: 16px; display: flex; border-radius: 6px; }
+.skg-tools button {
+  border: 0; background: none; padding: 8px 14px; cursor: pointer; color: var(--ink-soft);
+}
+.skg-tools button + button { border-left: 1px solid var(--rule); }
+.skg-tools button:hover { color: var(--ink); background: var(--paper); }
+
+/* Title block: the drawing's identity, bottom right */
+.skg-titleblock {
+  right: 16px; bottom: 16px; width: 340px; border: 1.5px solid var(--ink); border-radius: 0;
+  display: grid; grid-template-columns: 1fr 1fr; transition: right .2s ease;
+}
+.skg.has-sheet .skg-titleblock { right: 396px; }
+.skg-tb-cell { padding: 6px 10px; border-top: 1px solid var(--ink); border-left: 1px solid var(--ink); min-width: 0; }
+.skg-tb-cell:nth-child(odd) { border-left: 0; }
+.skg-tb-title { grid-column: 1 / -1; border-top: 0; border-left: 0; padding: 10px 10px 8px; }
+.skg-tb-title strong { display: block; font-size: 19px; font-weight: 600; letter-spacing: .01em; }
+.skg-tb-title span { display: block; color: var(--ink-soft); font-size: 13px; overflow-wrap: anywhere; }
+.skg-tb-cell small { display: block; font-size: 11px; color: var(--ink-faint); }
+.skg-tb-cell b { display: block; font-weight: 500; font-size: 13px; overflow-wrap: anywhere; }
+.skg-tb-wide { grid-column: 1 / -1; border-left: 0; }
+
+/* Details sheet */
+.skg-sheet {
+  top: 0; right: 0; bottom: 0; width: 380px; border-width: 0 0 0 1px; overflow: auto;
+  padding: 22px 24px 28px; transform: translateX(0); transition: transform .2s ease;
+}
+.skg-sheet[hidden] { display: block; transform: translateX(100%); visibility: hidden; }
+.skg-close {
+  position: absolute; top: 14px; right: 14px; width: 32px; height: 32px; border-radius: 50%;
+  border: 1px solid transparent; background: none; cursor: pointer; font-size: 20px; line-height: 1;
+  color: var(--ink-soft);
+}
+.skg-close:hover { border-color: var(--rule); color: var(--ink); }
+.skg-kind { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--ink-soft); font-size: 13px; }
+.skg-sheet h2 { margin: 4px 40px 2px 0; font-size: 26px; font-weight: 600; letter-spacing: .01em; overflow-wrap: anywhere; }
+.skg-doc-title { margin: 0 0 16px; font-size: 15px; color: var(--ink); }
+.skg-doc-title.is-empty { color: var(--ink-faint); }
+.skg-sheet dl { display: grid; grid-template-columns: 88px 1fr; gap: 6px 12px; margin: 0 0 8px; font-size: 13px; }
+.skg-sheet dt { color: var(--ink-faint); }
+.skg-sheet dd { margin: 0; overflow-wrap: anywhere; }
+.skg-sheet dd.is-path { font-size: 12px; color: var(--ink-soft); }
+.skg-sheet h3 {
+  display: flex; justify-content: space-between; align-items: baseline;
+  margin: 22px 0 6px; padding-bottom: 6px; border-bottom: 1.5px solid var(--ink); font-size: 15px; font-weight: 600;
+}
+.skg-sheet h3 span { font-weight: 400; color: var(--ink-soft); font-size: 13px; }
+.skg-refs { list-style: none; margin: 0; padding: 0; }
+.skg-refs li {
+  display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 7px 0; border-bottom: 1px solid var(--grid);
+}
+.skg-ref-id {
+  justify-self: start; border: 0; background: none; padding: 0; cursor: pointer; font-weight: 600;
+  color: var(--processed); text-decoration: underline; text-decoration-color: var(--rule); text-underline-offset: 3px;
+}
+.skg-ref-id:hover { text-decoration-color: currentColor; }
+.skg-ref-label { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-soft); font-size: 12px; }
+.skg-ref-label i { width: 10px; height: 2px; background: var(--c); display: inline-block; }
+.skg-ref-pages { grid-column: 1 / -1; color: var(--ink-soft); font-size: 13px; }
+.skg-note { margin: 8px 0 0; font-size: 13px; color: var(--ink-soft); }
+.skg-empty { margin: 6px 0 0; color: var(--ink-faint); font-size: 13px; }
+
+/* 3D library's mouse help, moved clear of the title block */
+.skg .scene-nav-info {
+  left: 16px !important; right: auto !important; bottom: 62px !important; width: auto !important;
+  text-align: left !important; color: var(--ink-faint) !important; font: 12px var(--font) !important; opacity: 1 !important;
+}
+
+/* Library tooltip */
+.float-tooltip-kap {
+  background: var(--ink) !important; color: var(--paper-raised) !important; border-radius: 4px !important;
+  padding: 5px 9px !important; font: 13px/1.35 var(--font) !important;
+}
+
+@media (max-width: 760px) {
+  .skg-find { right: 16px; width: auto; }
+  .skg-layers { display: none; }
+  .skg-titleblock { display: none; }
+  .skg-sheet { width: 100%; }
+  .skg.has-sheet .skg-stage { right: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .skg-sheet, .skg-titleblock, .skg-glyph.is-switch::after { transition: none; }
+}
