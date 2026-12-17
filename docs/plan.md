@@ -1,6 +1,9 @@
 <!-- docs/plan.md -->
 # Plan: simple_kg — PDF document-reference graph package
 
+!!! success "Status"
+    All steps are complete (2026-12-17). This page records the original plan and decisions.
+
 ## Scope
 - Python package (uv, hatchling, src layout, GPL-3.0, Python 3.12+), published to the GitLab PyPI package registry; library API + `simple-kg` CLI (Typer) as a thin wrapper.
 - Input: local PDFs with a text layer (PyMuPDF). No OCR, scanned PDFs, PDF hyperlinks, page links or text snippets.

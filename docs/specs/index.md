@@ -1,7 +1,8 @@
 <!-- docs/specs/index.md -->
 # Specs
 
-Each spec is written just before its implementation step, reviewed, and its examples become tests.
+Each spec was written just before its implementation step, reviewed, and its examples became tests.
+All are implemented.
 
 | Spec | Step | Status |
 |---|---|---|

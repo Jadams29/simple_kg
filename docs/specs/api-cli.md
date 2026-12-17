@@ -104,4 +104,5 @@ Errors go to stderr as one line starting `error:`.
 - Command names as in §4.
 
 ## 8. Out of scope
-The HTML viewer (`viz`, step 7), a web server, editing documents by hand other than `remove`.
+The viewer and its web server (specified separately in the [viewer spec](viewer.md)), editing
+documents by hand other than `remove`.

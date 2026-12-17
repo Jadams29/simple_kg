@@ -43,6 +43,7 @@ nav:
   - Home: index.md
   - Getting started: getting-started.md
   - User guide:
+      - Configuration: guide/configuration.md
       - Rules file: guide/rules.md
       - Ingest and update: guide/ingest-update.md
       - Querying: guide/querying.md
