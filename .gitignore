@@ -228,3 +228,4 @@ simple_kg.db-*
 .uv-cache/
 report.xml
 site/
+.playwright-mcp/

@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<!-- src/simple_kg/viewer/assets/export.html : template for exported graph files -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<style>__CSS__</style>
+</head>
+<body>
+<div id="app"></div>
+<script>__LIBRARY__</script>
+<script id="graph-data" type="application/json">__DATA__</script>
+<script>__APP__</script>
+<script>
+SimpleKG.mount(document.getElementById("app"),
+  JSON.parse(document.getElementById("graph-data").textContent), { mode: "__MODE__" });
+</script>
+</body>
+</html>

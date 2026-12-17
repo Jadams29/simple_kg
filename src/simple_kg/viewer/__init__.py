@@ -1,15 +1,28 @@
 # src/simple_kg/viewer/__init__.py
 """Graph selection and HTML output for the viewer (docs/specs/viewer.md)."""
 
+import html
+import json
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime
+from functools import cache
+from importlib.resources import files
+from pathlib import Path
 from typing import Any, Literal
 
 from simple_kg.export import node_fields
 from simple_kg.store import Store
 
 Direction = Literal["out", "in", "both"]
+Mode = Literal["2d", "3d"]
 DEFAULT_MAX_NODES = 5000
+
+_LIBRARIES: dict[str, str] = {"2d": "force-graph.min.js", "3d": "3d-force-graph.min.js"}
+_PLACEHOLDER = re.compile(r"__(TITLE|CSS|LIBRARY|DATA|APP|MODE)__")
+# Characters that could end the <script> element or start markup, as JSON escapes.
+_JSON_ESCAPES = str.maketrans({c: f"\\u{ord(c):04x}" for c in "<>&"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,3 +97,65 @@ def select_graph(
         for s, t, label, pages, count in store.edges_among(kept, labels=labels)
     ]
     return GraphView(nodes, links, left_out)
+
+
+@cache
+def asset(name: str) -> str:
+    """Return the text of a file in simple_kg/viewer/assets."""
+    return files("simple_kg.viewer").joinpath("assets", name).read_text(encoding="utf-8")
+
+
+def embed_json(data: object) -> str:
+    """Return JSON that is safe inside a <script> element (no <, > or & characters)."""
+    return json.dumps(data, ensure_ascii=False, separators=(",", ":")).translate(_JSON_ESCAPES)
+
+
+def render_html(view: GraphView, *, mode: Mode, title: str, meta: str) -> str:
+    """Return a standalone interactive HTML page for the graph (spec §4).
+
+    The page contains only the given graph, one drawing library (2D or 3D), and makes no
+    network requests.
+
+    Args:
+        view: The graph to draw.
+        mode: "2d" or "3d".
+        title: Page title.
+        meta: One line describing where and when the file was made.
+
+    Raises:
+        ValueError: If mode is not "2d" or "3d".
+    """
+    if mode not in _LIBRARIES:
+        raise ValueError(f"mode must be 2d or 3d, not {mode!r}")
+    data = {"nodes": view.nodes, "links": view.links, "left_out": view.left_out, "meta": meta}
+    values = {
+        "TITLE": html.escape(title),
+        "CSS": asset("graph.css"),
+        "LIBRARY": asset(_LIBRARIES[mode]),
+        "DATA": embed_json(data),
+        "APP": asset("graph.js"),
+        "MODE": mode,
+    }
+    return _PLACEHOLDER.sub(lambda m: values[m.group(1)], asset("export.html"))
+
+
+def write_html(view: GraphView, out_path: Path, *, mode: Mode, source: Path) -> Path:
+    """Write the standalone HTML file for a graph.
+
+    Args:
+        view: The graph to draw.
+        out_path: File to write; parent folders are created.
+        mode: "2d" or "3d".
+        source: The database the graph came from (its name is shown in the file).
+
+    Returns:
+        The written path.
+    """
+    starts = [node["id"] for node in view.nodes if node["start"]]
+    title = "simple-kg: " + ", ".join(starts[:3]) + (" …" if len(starts) > 3 else "")
+    made = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M")
+    meta = f"{mode.upper()} graph made {made} from {source.name}"
+    page = render_html(view, mode=mode, title=title, meta=meta)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(page, encoding="utf-8")
+    return out_path

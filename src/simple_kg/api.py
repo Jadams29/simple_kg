@@ -1,6 +1,7 @@
 # src/simple_kg/api.py
 """Public library API (docs/specs/api-cli.md §3). The CLI is a thin wrapper over this module."""
 
+import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,7 +23,14 @@ from simple_kg.matching import (
 from simple_kg.models import DocumentDetails, Reference, ReferencedIn
 from simple_kg.pipeline import Command, Progress, RunSummary, run_pipeline
 from simple_kg.store import RunRecord, Store, StoreError
-from simple_kg.viewer import DEFAULT_MAX_NODES, Direction, GraphView, select_graph
+from simple_kg.viewer import (
+    DEFAULT_MAX_NODES,
+    Direction,
+    GraphView,
+    Mode,
+    select_graph,
+    write_html,
+)
 
 
 class UnknownDocumentError(LookupError):
@@ -39,6 +47,8 @@ __all__ = [
 ]
 
 DEFAULT_FILE_TIMEOUT_SECONDS = 300.0
+
+_log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -418,24 +428,39 @@ class KnowledgeGraph:
     def render_graph(
         self,
         out_path: str | Path,
+        start: list[str],
         *,
-        mode: Literal["2d", "3d"] = "2d",
-        start: list[str] | None = None,
         hops: int = 1,
+        direction: Direction = "both",
         labels: list[str] | None = None,
-        max_nodes: int = 5000,
+        mode: Mode = "2d",
+        max_nodes: int = DEFAULT_MAX_NODES,
     ) -> Path:
-        """Write a self-contained interactive HTML view of (part of) the graph (step 7).
+        """Write an interactive 2D or 3D HTML file of the graph around the start documents.
+
+        The file contains only that graph, works offline and can be given to anyone.
 
         Args:
             out_path: HTML file to write.
+            start: Document IDs to centre on (normalised before lookup).
+            hops: Reference steps out from the start documents.
+            direction: Follow references made ("out"), received ("in"), or "both".
+            labels: Only follow and draw references with these labels; None means all.
             mode: "2d" (force-graph) or "3d" (3d-force-graph).
-            start: Documents to centre on; None means the whole graph up to max_nodes.
-            hops: How many reference steps out from start to include.
-            labels: Only include these labels.
-            max_nodes: Cap on nodes written; a warning is logged when exceeded.
+            max_nodes: Most documents to include; a warning is logged when some are left out.
 
         Returns:
             The written path.
+
+        Raises:
+            ValueError: If start is empty or mode is invalid.
+            UnknownDocumentError: If a start ID is not in the database.
         """
-        raise NotImplementedError
+        view = self.graph_view(
+            start, hops=hops, direction=direction, labels=labels, max_nodes=max_nodes
+        )
+        if view.left_out:
+            _log.warning(
+                "%d documents within reach were left out (max_nodes=%d)", view.left_out, max_nodes
+            )
+        return write_html(view, Path(out_path), mode=mode, source=self.db_path)

@@ -28,11 +28,6 @@ def test_default_db_is_in_working_directory(
     assert not DEFAULT_DB_PATH.is_absolute()
 
 
-def test_unimplemented_methods_raise(tmp_path: Path) -> None:
-    with KnowledgeGraph(tmp_path / "db.sqlite") as kg, pytest.raises(NotImplementedError):
-        kg.render_graph(tmp_path / "g.html")
-
-
 def test_cli_version() -> None:
     result = CliRunner().invoke(app, ["--version"])
     assert result.exit_code == 0

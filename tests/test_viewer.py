@@ -2,6 +2,9 @@
 """Tests for the graph viewer in docs/specs/viewer.md."""
 
 import hashlib
+import json
+import logging
+import re
 from collections.abc import Iterator
 from importlib.resources import files
 from pathlib import Path
@@ -10,7 +13,7 @@ import pytest
 
 from simple_kg import KnowledgeGraph
 from simple_kg.api import UnknownDocumentError
-from simple_kg.viewer import GraphView
+from simple_kg.viewer import GraphView, asset
 from tests.conftest import MakePdf
 from tests.test_api import CONFIG
 
@@ -121,3 +124,78 @@ def test_unknown_start_is_an_error(kg: KnowledgeGraph) -> None:
         kg.graph_view(["999Z9999"])
     with pytest.raises(ValueError, match="start"):
         kg.graph_view([])
+
+
+# -- standalone HTML (spec §4) -----------------------------------------------------------
+
+DATA_RE = re.compile(r'<script id="graph-data" type="application/json">(.*?)</script>', re.S)
+HEADERS = {"2d": "// Version 1.52.1 force-graph", "3d": "// Version 1.81.0 3d-force-graph"}
+
+
+def embedded(page: str) -> dict[str, object]:
+    match = DATA_RE.search(page)
+    assert match is not None
+    data: dict[str, object] = json.loads(match.group(1))
+    return data
+
+
+def test_file_holds_only_the_drawn_graph(kg: KnowledgeGraph, tmp_path: Path) -> None:
+    page = kg.render_graph(tmp_path / "a.html", [A], hops=0).read_text(encoding="utf-8")
+    data = embedded(page)
+    assert [n["id"] for n in data["nodes"]] == [A]  # type: ignore[attr-defined]
+    assert data["links"] == []
+    for other in (B, C, D, E, DBR):
+        assert other not in page
+
+
+def test_file_matches_the_view(kg: KnowledgeGraph, tmp_path: Path) -> None:
+    view = kg.graph_view([A], hops=2, max_nodes=3)
+    data = embedded(
+        kg.render_graph(tmp_path / "a.html", [A], hops=2, max_nodes=3).read_text("utf-8")
+    )
+    assert (data["nodes"], data["links"], data["left_out"]) == (view.nodes, view.links, 3)
+
+
+@pytest.mark.parametrize("mode", ["2d", "3d"])
+def test_file_has_only_its_own_library(kg: KnowledgeGraph, tmp_path: Path, mode: str) -> None:
+    page = kg.render_graph(tmp_path / "g.html", [A], mode=mode).read_text(encoding="utf-8")  # type: ignore[arg-type]
+    other = "3d" if mode == "2d" else "2d"
+    assert HEADERS[mode] in page
+    assert HEADERS[other] not in page
+    assert f'mode: "{mode}"' in page
+    assert re.search(r"__(TITLE|CSS|LIBRARY|DATA|APP|MODE)__", page) is None
+
+
+def test_file_is_offline_and_escaped(
+    tmp_path: Path, make_pdf: MakePdf, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "simple-kg.yaml").write_text(CONFIG, encoding="utf-8")
+    title = '</script><script>alert(1)</script> & "x"'
+    make_pdf(f"{A}.pdf", ["nothing"], title=title, directory=tmp_path / "pdfs")
+    with KnowledgeGraph.from_config() as graph:
+        graph.ingest()
+        page = graph.render_graph("out/g.html", [A]).read_text(encoding="utf-8")
+    assert "<script>alert(1)" not in page
+    assert embedded(page)["nodes"][0]["title"] == title  # type: ignore[index]
+    assert "connect-src 'none'" in page
+    assert re.search(r"<(script|img|iframe)[^>]+src=", page) is None
+    assert "<link" not in page
+
+
+def test_page_code_cannot_end_its_script_element() -> None:
+    for name in ("graph.js", "graph.css", "force-graph.min.js", "3d-force-graph.min.js"):
+        assert "</script" not in asset(name).lower()
+
+
+def test_capped_file_logs_warning(
+    kg: KnowledgeGraph, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.WARNING):
+        kg.render_graph(tmp_path / "g.html", [A], hops=2, max_nodes=2)
+    assert "4 documents within reach were left out" in caplog.text
+
+
+def test_bad_mode(kg: KnowledgeGraph, tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="mode"):
+        kg.render_graph(tmp_path / "g.html", [A], mode="4d")  # type: ignore[arg-type]
