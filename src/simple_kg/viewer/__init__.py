@@ -174,6 +174,24 @@ def render_html(view: GraphView, *, mode: Mode, title: str, meta: dict[str, str]
     return _PLACEHOLDER.sub(lambda m: values[m.group(1)], asset("export.html"))
 
 
+def graph_meta(source: Path) -> dict[str, str]:
+    """Return the title-block details: when the graph was made and from which database."""
+    return {"made": datetime.now().astimezone().strftime("%Y-%m-%d %H:%M"), "source": source.name}
+
+
+def export_page(view: GraphView, *, mode: Mode, source: Path) -> str:
+    """Return the standalone HTML file for a graph, titled after its start documents.
+
+    Args:
+        view: The graph to draw.
+        mode: "2d" or "3d".
+        source: The database the graph came from (its name is shown in the file).
+    """
+    starts = [node["id"] for node in view.nodes if node["start"]]
+    title = "simple-kg: " + ", ".join(starts[:3]) + (" …" if len(starts) > 3 else "")
+    return render_html(view, mode=mode, title=title, meta=graph_meta(source))
+
+
 def write_html(view: GraphView, out_path: Path, *, mode: Mode, source: Path) -> Path:
     """Write the standalone HTML file for a graph.
 
@@ -186,11 +204,7 @@ def write_html(view: GraphView, out_path: Path, *, mode: Mode, source: Path) -> 
     Returns:
         The written path.
     """
-    starts = [node["id"] for node in view.nodes if node["start"]]
-    title = "simple-kg: " + ", ".join(starts[:3]) + (" …" if len(starts) > 3 else "")
-    made = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M")
-    meta = {"made": made, "source": source.name}
-    page = render_html(view, mode=mode, title=title, meta=meta)
+    page = export_page(view, mode=mode, source=source)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(page, encoding="utf-8")
     return out_path

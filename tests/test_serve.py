@@ -1,15 +1,21 @@
 # tests/test_serve.py
 """Tests for the local viewer server in docs/specs/viewer.md §3."""
 
+import hashlib
+import http.client
+import json
 import sqlite3
+import threading
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from simple_kg import KnowledgeGraph
 from simple_kg.store import Store, StoreError
 from simple_kg.viewer import filter_view, select_graph
+from simple_kg.viewer.server import make_server
 from tests.test_viewer import DBR, A, B, C, D, E, ids, kg, links
 
 __all__ = ["kg"]  # the fixture is imported for use here
@@ -87,3 +93,127 @@ def test_filter_view_hides_labels_and_statuses(store: Store) -> None:
 def test_filter_view_keeps_start_documents_when_hiding_unconnected(store: Store) -> None:
     view = select_graph(store, [A, D], hops=0)
     assert ids(filter_view(view, hide_unconnected=True)) == [A, D]
+
+
+# -- the server ---------------------------------------------------------------------------------
+
+
+class Client:
+    """Talks to a running viewer server."""
+
+    def __init__(self, port: int) -> None:
+        self.port = port
+
+    def get(
+        self, path: str, *, host: str | None = None, method: str = "GET"
+    ) -> tuple[int, dict[str, str], bytes]:
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        conn.putrequest(method, path, skip_host=True)
+        conn.putheader("Host", host if host is not None else f"127.0.0.1:{self.port}")
+        conn.endheaders()
+        response = conn.getresponse()
+        body = response.read()
+        conn.close()
+        return response.status, {k.lower(): v for k, v in response.getheaders()}, body
+
+    def json(self, path: str) -> tuple[int, Any]:
+        status, _, body = self.get(path)
+        return status, json.loads(body)
+
+
+@pytest.fixture
+def client(kg: KnowledgeGraph) -> Iterator[Client]:
+    kg.close()
+    server = make_server(kg.db_path, port=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield Client(server.server_address[1])
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_page_and_assets(client: Client) -> None:
+    status, headers, body = client.get("/")
+    assert status == 200
+    assert headers["content-type"].startswith("text/html")
+    assert "content-security-policy" in headers
+    assert b"/assets/viewer.js" in body
+    status, headers, body = client.get("/assets/graph.js")
+    assert (status, headers["content-type"]) == (200, "text/javascript; charset=utf-8")
+    assert client.get("/assets/force-graph.min.js")[0] == 200
+    assert client.get("/assets/3d-force-graph.min.js")[0] == 200
+    assert client.get("/assets/../__init__.py")[0] == 404
+    assert client.get("/assets/export.html")[0] == 404
+    assert client.get("/nothing")[0] == 404
+
+
+def test_info(client: Client) -> None:
+    status, info = client.json("/api/info")
+    assert status == 200
+    assert info == {"database": "simple_kg.db", "documents": 6, "labels": ["dbr", "document"]}
+
+
+def test_documents(client: Client) -> None:
+    status, page = client.json("/api/documents?q=pump")
+    assert (status, page["total"], [d["id"] for d in page["items"]]) == (200, 1, [A])
+    _, page = client.json("/api/documents?offset=2&limit=2&status=ingested")
+    assert (page["total"], [d["id"] for d in page["items"]]) == (4, [C, E])
+    _, page = client.json("/api/documents?label=dbr")
+    assert [d["id"] for d in page["items"]] == [DBR]
+    assert client.get("/api/documents?limit=x")[0] == 400
+    assert client.get("/api/documents?status=other")[0] == 400
+
+
+def test_graph(client: Client) -> None:
+    status, graph = client.json(f"/api/graph?start={A.lower()}")
+    assert status == 200
+    assert [n["id"] for n in graph["nodes"]] == [A, B, C, DBR]
+    assert graph["left_out"] == 0
+    assert graph["meta"]["source"] == "simple_kg.db"
+    _, graph = client.json(f"/api/graph?start={A}&direction=out&label=document")
+    assert [n["id"] for n in graph["nodes"]] == [A, B]
+    _, graph = client.json(f"/api/graph?start={A}&start={D}&hops=0")
+    assert [n["id"] for n in graph["nodes"]] == [A, D]
+
+
+def test_graph_errors(client: Client) -> None:
+    status, error = client.json("/api/graph?start=999Z9999")
+    assert (status, error) == (404, {"error": "unknown document 999Z9999"})
+    assert client.get("/api/graph")[0] == 400
+    assert client.get(f"/api/graph?start={A}&direction=sideways")[0] == 400
+    assert client.get(f"/api/graph?start={A}&hops=-1")[0] == 400
+    assert client.get(f"/api/graph?start={A}&hops=11")[0] == 400
+
+
+def test_export_holds_exactly_the_drawn_graph(client: Client) -> None:
+    path = f"/api/export?start={A}&mode=3d&hide_status=referenced"
+    status, headers, body = client.get(path)
+    assert status == 200
+    assert headers["content-disposition"] == (f'attachment; filename="simple-kg-3d-{A}.html"')
+    page = body.decode()
+    assert "// Version 1.81.0 3d-force-graph" in page
+    assert "force-graph.min" not in page
+    for doc in (A, B, C):
+        assert doc in page
+    for doc in (D, E, DBR):
+        assert doc not in page
+    assert client.get(f"/api/export?start={A}&mode=4d")[0] == 400
+
+
+def test_refuses_other_hosts(client: Client) -> None:
+    assert client.get("/", host="evil.example")[0] == 403
+    assert client.get("/api/info", host=f"evil.example:{client.port}")[0] == 403
+    assert client.get("/", host=f"localhost:{client.port}")[0] == 200
+    assert client.get("/", host="")[0] == 403
+
+
+def test_never_changes_the_database(kg: KnowledgeGraph, client: Client) -> None:
+    before = hashlib.sha256(kg.db_path.read_bytes()).hexdigest()
+    for method in ("POST", "PUT", "DELETE", "PATCH"):
+        assert client.get("/api/graph", method=method)[0] == 405
+    client.get(f"/api/graph?start={A}&hops=3")
+    client.get(f"/api/export?start={A}")
+    client.get("/api/documents?q=a")
+    assert hashlib.sha256(kg.db_path.read_bytes()).hexdigest() == before
