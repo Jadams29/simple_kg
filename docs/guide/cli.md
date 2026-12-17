@@ -27,6 +27,7 @@ Run `simple-kg COMMAND --help` for every option. Full behaviour: [API and CLI sp
 | `simple-kg check PDF` | Dry run on one PDF; nothing is stored |
 | `simple-kg remove ID [--yes]` | Remove a document (asks first) |
 | `simple-kg export -o FILE [--format csv\|graphml\|json]` | Export the graph |
+| `simple-kg serve [--port 8765] [--no-browser]` | Open the [graph viewer](viewer.md) in the browser |
 
 Query commands accept `--json`. With no folder, `ingest` uses `roots` from the config; `update`
 falls back to every folder ingested before. Only `ingest` and `update` create a database.
@@ -36,12 +37,8 @@ falls back to every folder ingested before. Only `ingest` and `update` create a 
 | Code | Meaning |
 |---|---|
 | 0 | Success (including runs that skipped some PDFs) |
-| 1 | Unknown document ID or run |
+| 1 | Unknown document ID or run; `serve`: port in use |
 | 2 | Invalid command line |
 | 3 | Configuration or rules error |
 | 4 | Rules changed: re-run with `--reprocess` |
 | 5 | No database, unusable database, or folder not found |
-
-!!! note "Planned"
-    `simple-kg serve` (the interactive graph viewer, with an Export HTML button) arrives in step 7.
-    See the [plan](../plan.md).
