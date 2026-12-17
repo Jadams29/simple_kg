@@ -205,7 +205,7 @@
     if (mode === "2d") {
       graph
         .nodeRelSize(1)
-        .nodeVal(function (n) { return radius(n) * radius(n); })
+        .nodeVal(function (n) { return size2d(n) * size2d(n); })
         .linkColor(function (l) { return alpha(labelColour[l.label], linkFaded(l) ? 0.12 : 0.75); })
         .linkWidth(function (l) { return hovered && !linkFaded(l) ? 1.8 : 1; })
         .linkDirectionalArrowLength(5)
@@ -213,10 +213,10 @@
         .nodeCanvasObjectMode(function () { return "replace"; })
         .nodeCanvasObject(drawNode2d)
         .onRenderFramePre(function () { labelBoxes = []; })
-        .nodePointerAreaPaint(function (n, colour, ctx) {
+        .nodePointerAreaPaint(function (n, colour, ctx, scale) {
           ctx.fillStyle = colour;
           ctx.beginPath();
-          ctx.arc(n.x, n.y, radius(n) + 2, 0, 2 * Math.PI);
+          ctx.arc(n.x, n.y, hitRadius(n, scale), 0, 2 * Math.PI);
           ctx.fill();
         })
         .onNodeHover(function (n) {
@@ -236,7 +236,7 @@
         .backgroundColor(PAPER)
         .nodeRelSize(1)
         // 3D sizes are volumes: radius = cube root of the value.
-        .nodeVal(function (n) { return Math.pow(radius(n) * (n.start ? 0.7 : 0.55), 3); })
+        .nodeVal(function (n) { return Math.pow(sphereRadius(n), 3); })
         .nodeColor(function (n) { return STATUS[n.status].colour; })
         .nodeOpacity(1)
         .nodeResolution(16)
@@ -246,41 +246,125 @@
         .linkDirectionalArrowRelPos(1)
         .linkDirectionalArrowColor(function (l) { return labelColour[l.label]; });
     }
+    if (mode === "2d") layout2d();
 
     var labelBoxes = [];
 
+    // 2D layout: the library's default forces suit small dots, not discs up to ~18 units across, so
+    // nodes piled on top of each other. Bigger nodes repel harder (capped in range so separate
+    // clusters do not drift apart), links are at least as long as their two discs need, and a
+    // collision force keeps discs from overlapping.
+    function layout2d() {
+      graph.d3Force("charge").strength(function (n) { return -40 - 6 * size2d(n); }).distanceMax(500);
+      graph.d3Force("link").distance(function (l) {
+        return size2d(byId[endId(l.source)]) + size2d(byId[endId(l.target)]) + 24;
+      });
+      graph.d3Force("collide", collideForce(function (n) { return size2d(n) + 3; }, 0.7));
+    }
+
+    // A d3-style force pushing apart any two nodes closer than the sum of their radii. Nodes are
+    // bucketed in a grid of cells as wide as the largest pair, so each checks only nearby nodes.
+    function collideForce(radiusOf, strength) {
+      var list = [];
+      function force() {
+        var maxR = 1;
+        list.forEach(function (n) { maxR = Math.max(maxR, radiusOf(n)); });
+        var cell = 2 * maxR;
+        var grid = {};
+        list.forEach(function (n) {
+          var key = Math.floor(n.x / cell) + "," + Math.floor(n.y / cell);
+          (grid[key] || (grid[key] = [])).push(n);
+        });
+        list.forEach(function (a) {
+          var cx = Math.floor(a.x / cell), cy = Math.floor(a.y / cell), ra = radiusOf(a);
+          for (var dx = -1; dx <= 1; dx++) {
+            for (var dy = -1; dy <= 1; dy++) {
+              var near = grid[(cx + dx) + "," + (cy + dy)];
+              if (!near) continue;
+              for (var i = 0; i < near.length; i++) {
+                var b = near[i];
+                if (b.index <= a.index) continue;
+                var x = (a.x + a.vx) - (b.x + b.vx), y = (a.y + a.vy) - (b.y + b.vy);
+                var min = ra + radiusOf(b), d2 = x * x + y * y;
+                if (d2 >= min * min) continue;
+                if (d2 === 0) { x = Math.random() - 0.5; y = Math.random() - 0.5; d2 = x * x + y * y; }
+                var d = Math.sqrt(d2), push = (min - d) / d * strength * 0.5;
+                a.vx += x * push; a.vy += y * push;
+                b.vx -= x * push; b.vy -= y * push;
+              }
+            }
+          }
+        });
+      }
+      force.initialize = function (nodes) { list = nodes; };
+      return force;
+    }
+
+    // 3D mouse targets: each node sphere gets an invisible, larger sphere as a child, resized every
+    // frame to cover the node plus a margin and never less than HIT_MIN_PX on screen. three.js is
+    // not exposed by the bundle, so the classes are borrowed from the first node mesh drawn.
+    var hitLoop = 0;
+    var hitGeometry = null;
+    var hitMaterial = null;
+    function sphereRadius(n) { return radius(n) * (n.start ? 0.7 : 0.55); }
+    function updateHitTargets3d() {
+      var cam = graph.camera();
+      var perPx = 2 * Math.tan((cam.fov || 50) * Math.PI / 360) / Math.max(1, stage.clientHeight);
+      nodes.forEach(function (n) {
+        var o = n.__threeObj;
+        if (!o || !o.geometry || !o.material) return;
+        if (!o.__hit || o.__hit.parent !== o) {
+          if (!hitGeometry) {
+            hitGeometry = new o.geometry.constructor(1, 10, 8);
+            hitMaterial = new o.material.constructor({ transparent: true, opacity: 0, depthWrite: false });
+            hitMaterial.colorWrite = false;
+          }
+          o.__hit = new o.constructor(hitGeometry, hitMaterial);
+          o.add(o.__hit);
+        }
+        var dist = Math.hypot((n.x || 0) - cam.position.x, (n.y || 0) - cam.position.y, (n.z || 0) - cam.position.z);
+        var r = Math.max(sphereRadius(n) * 1.2, HIT_MIN_PX * dist * perPx);
+        o.__hit.scale.setScalar(r / (o.scale.x || 1));
+      });
+      hitLoop = requestAnimationFrame(updateHitTargets3d);
+    }
+
+    // The mouse target: everything drawn for the node plus a margin, and never smaller than
+    // HIT_MIN_PX on screen, so a node stays easy to point at when zoomed far out.
+    var HIT_MIN_PX = 8;
+    function hitRadius(n, scale) {
+      var px = 1 / scale;
+      var drawn = n === selected ? selectedRingRadius(n, px) : size2d(n);
+      return Math.max(drawn + 2 * px, HIT_MIN_PX * px);
+    }
+
+    // 2D nodes look like the 3D ones: solid discs in the status colour, ticked documents larger.
+    function size2d(n) { return radius(n) * (n.start ? 1.27 : 1); }
+    function selectedRingRadius(n, px) { var r = size2d(n); return r + Math.max(r * 0.35, 2 * px); }
+
+    // Only the selected document has a ring, sized from the disc so the two keep their
+    // proportions at every zoom. A hairline paper edge, inside the radius, keeps overlapping
+    // discs apart.
     function drawNode2d(n, ctx, scale) {
-      var r = radius(n);
+      var r = size2d(n);
       var px = 1 / scale;
       ctx.save();
       ctx.globalAlpha = faded(n) ? 0.18 : 1;
-      if (n.start) {
-        ctx.beginPath();
-        ctx.arc(n.x, n.y, r + 4 * px + 2, 0, 2 * Math.PI);
-        ctx.lineWidth = 1.2 * px;
-        ctx.strokeStyle = INK;
-        ctx.stroke();
-      }
       ctx.beginPath();
       ctx.arc(n.x, n.y, r, 0, 2 * Math.PI);
-      if (n.status === "ingested") {
-        ctx.fillStyle = STATUS.ingested.colour;
-        ctx.fill();
-        ctx.lineWidth = 1.5 * px;
-        ctx.strokeStyle = WHITE;
-        ctx.stroke();
-      } else {
-        ctx.fillStyle = WHITE;
-        ctx.fill();
-        ctx.lineWidth = Math.max(1.6 * px, r * 0.2);
-        ctx.strokeStyle = STATUS.referenced.colour;
-        ctx.stroke();
-      }
+      ctx.fillStyle = STATUS[n.status].colour;
+      ctx.fill();
+      var w = Math.min(1 * px, r * 0.15);
+      ctx.beginPath();
+      ctx.arc(n.x, n.y, r - w / 2, 0, 2 * Math.PI);
+      ctx.lineWidth = w;
+      ctx.strokeStyle = WHITE;
+      ctx.stroke();
       if (n === selected) {
         ctx.beginPath();
-        ctx.arc(n.x, n.y, r + 3, 0, 2 * Math.PI);
-        ctx.lineWidth = 2.5 * px;
-        ctx.strokeStyle = STATUS.ingested.colour;
+        ctx.arc(n.x, n.y, selectedRingRadius(n, px), 0, 2 * Math.PI);
+        ctx.lineWidth = 2 * px;
+        ctx.strokeStyle = INK;
         ctx.stroke();
       }
       // Names: always for ticked, hovered and selected documents; for the rest once zoomed in,
@@ -289,7 +373,7 @@
       if (always || (scale > 1.4 && !faded(n))) {
         var size = Math.max(11 * px, 3);
         ctx.font = (n.start ? "600 " : "") + size + "px " + FONT;
-        var x = n.x + r + (n.start ? 7 : 4) * px + (n.start ? 2 : 0);
+        var x = n.x + (n === selected ? selectedRingRadius(n, px) : r) + 4 * px;
         var box = { x: x, y: n.y - size / 2, w: ctx.measureText(n.id).width, h: size };
         var clear = labelBoxes.every(function (b) {
           return box.x > b.x + b.w || b.x > box.x + box.w || box.y > b.y + b.h || b.y > box.y + box.h;
@@ -324,6 +408,7 @@
       }
     }
     var fitTimer = setTimeout(function () { fit(500); }, 1400);
+    if (mode === "3d") hitLoop = requestAnimationFrame(updateHitTargets3d);
 
     function refresh() {
       computeConnected();
@@ -433,6 +518,8 @@
 
     function destroy() {
       clearTimeout(fitTimer);
+      cancelAnimationFrame(hitLoop);
+      if (hitGeometry) { hitGeometry.dispose(); hitMaterial.dispose(); }
       document.removeEventListener("keydown", onKey);
       if (observer) observer.disconnect();
       else window.removeEventListener("resize", resize);

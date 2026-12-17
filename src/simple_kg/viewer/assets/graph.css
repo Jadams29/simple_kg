@@ -76,7 +76,7 @@ button { color: inherit; }
 .skg-row:has(input:not(:checked)) .skg-glyph { opacity: .3; }
 .skg-glyph { justify-self: center; display: block; }
 .skg-glyph.is-processed { width: 12px; height: 12px; border-radius: 50%; background: var(--processed); }
-.skg-glyph.is-referenced { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--referenced); background: var(--paper-raised); }
+.skg-glyph.is-referenced { width: 12px; height: 12px; border-radius: 50%; background: var(--referenced); }
 .skg-glyph.is-link { width: 20px; height: 2px; background: var(--c); position: relative; }
 .skg-glyph.is-link::after {
   content: ""; position: absolute; right: -1px; top: -3px;

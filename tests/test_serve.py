@@ -84,6 +84,26 @@ def test_document_ids_lists_every_match_with_the_page_filters(store: Store) -> N
     assert store.document_ids(query="%") == []
 
 
+def test_document_page_filters_by_reference_counts(store: Store) -> None:
+    # Out/in: A 2/1, B 1/1, C 1/1, D 0/1, E 1/0, DBR 0/1.
+    assert page_ids(store, min_out=1) == (4, [A, B, C, E])
+    assert page_ids(store, min_out=2) == (1, [A])
+    assert page_ids(store, max_out=0) == (2, [D, DBR])
+    assert page_ids(store, max_in=0) == (1, [E])
+    assert page_ids(store, min_out=1, max_out=1, min_in=1) == (2, [B, C])
+    assert page_ids(store, min_in=1, max_out=0, status="referenced") == (2, [D, DBR])
+    assert page_ids(store, min_out=3) == (0, [])
+
+
+def test_document_ids_filters_by_reference_counts(store: Store) -> None:
+    assert store.document_ids(min_out=1, max_out=1, min_in=1) == [B, C]
+    assert store.document_ids(max_in=0) == [E]
+
+
+def test_reference_count_max(store: Store) -> None:
+    assert store.reference_count_max() == (2, 1)
+
+
 # -- export filters (what is drawn) -------------------------------------------------------------
 
 
@@ -158,6 +178,7 @@ def test_page_and_assets(client: Client) -> None:
     assert status == 200
     assert headers["content-type"].startswith("text/html")
     assert "content-security-policy" in headers
+    assert "form-action 'self'" in headers["content-security-policy"]  # Export HTML posts a form
     assert b"/assets/viewer.js" in body
     status, headers, body = client.get("/assets/graph.js")
     assert (status, headers["content-type"]) == (200, "text/javascript; charset=utf-8")
@@ -171,7 +192,13 @@ def test_page_and_assets(client: Client) -> None:
 def test_info(client: Client) -> None:
     status, info = client.json("/api/info")
     assert status == 200
-    assert info == {"database": "simple_kg.db", "documents": 6, "labels": ["dbr", "document"]}
+    assert info == {
+        "database": "simple_kg.db",
+        "documents": 6,
+        "labels": ["dbr", "document"],
+        "max_out": 2,
+        "max_in": 1,
+    }
 
 
 def test_documents(client: Client) -> None:
@@ -183,6 +210,18 @@ def test_documents(client: Client) -> None:
     assert [d["id"] for d in page["items"]] == [DBR]
     assert client.get("/api/documents?limit=x")[0] == 400
     assert client.get("/api/documents?status=other")[0] == 400
+
+
+def test_documents_filter_by_reference_counts(client: Client) -> None:
+    _, page = client.json("/api/documents?min_out=1&max_out=1&min_in=1")
+    assert [d["id"] for d in page["items"]] == [B, C]
+    _, page = client.json("/api/documents?max_in=0&min_out=")  # an empty bound is no bound
+    assert [d["id"] for d in page["items"]] == [E]
+    _, body = client.json("/api/document-ids?min_out=2")
+    assert body == {"ids": [A]}
+    for bad in ("min_out=x", "max_in=-1", "min_in=1.5"):
+        assert client.get(f"/api/documents?{bad}")[0] == 400
+        assert client.get(f"/api/document-ids?{bad}")[0] == 400
 
 
 def test_graph(client: Client) -> None:

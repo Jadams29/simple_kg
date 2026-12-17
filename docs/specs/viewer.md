@@ -28,6 +28,13 @@ simple-kg serve [--port 8765] [--no-browser]
 - **Left side: the document list**
     - Every document in the database, loaded a page at a time (fine for 40,000+).
     - Search by ID or title; filter by label and by processed / referenced-only.
+    - Filter by reference counts: two-handle sliders (with editable number boxes at each end) for
+      references out and references in, each giving a minimum and a maximum. The range runs from 0 to
+      the largest count in the database (`max_out` / `max_in` from `/api/info`); above 60 the slider
+      moves on a squared scale so low counts stay easy to pick. Ends left at 0 and the maximum send no
+      bound. Counts are rows of the edges table, the same as the list's Out and In columns.
+      Request parameters: `min_out`, `max_out`, `min_in`, `max_in` (whole numbers ≥ 0; empty means no bound)
+      on `/api/documents` and `/api/document-ids`.
     - Each row: ID, title, status colour, number of references out and in.
     - Tick documents to select them; "Clear" unticks all.
     - "Select all" selects every document matching the current search and filters, loaded or not.
@@ -38,7 +45,7 @@ simple-kg serve [--port 8765] [--no-browser]
   the button and marks the graph on screen as out of date.
 - **Abort generation** cancels a graph still being generated; the previous graph (if any) stays.
 - **Right side: the graph**, drawn for the selected documents plus everything within the chosen hops, as
-  described in §4 "What the graph shows". Ticked documents are outlined so they stand out.
+  described in §4 "What the graph shows". Ticked documents are drawn larger so they stand out.
 - If a selection would draw more than 5,000 documents, the nearest are kept (fewest hops first, then
   most connections) and the page says how many were left out.
 - **Export HTML** button: downloads an interactive 2D or 3D HTML file (§4), in the mode it was generated in,
@@ -66,6 +73,13 @@ those documents' details. Nothing else from the database is included.
     - **Referenced only** (mentioned but no PDF processed, or PDF gone): orange, smaller.
     - Colours distinguishable for colour-blind viewers; a legend says which is which.
     - Size grows with how often the document is referenced. Hover shows ID and title.
+    - 2D layout: repulsion grows with node size (limited in range), links are at least as long as
+      their two discs need, and a collision force keeps discs from overlapping.
+    - 2D matches 3D: solid discs in the status colour (a hairline paper edge keeps overlapping discs
+      apart), no rings except a dark one around the document whose details are open, sized from the disc
+      so it keeps its proportions at every zoom. In 2D and 3D the hover target covers the drawn node plus a margin and is never
+      smaller than 8 screen pixels in radius (in 3D an invisible sphere around each node, resized
+      every frame for its distance from the camera).
 - **References** are arrows from the citing document to the cited one, coloured by label (legend).
 - **Clicking a document** opens a side panel:
     - ID, status, labels, title, author, created, modified, page count, file path.

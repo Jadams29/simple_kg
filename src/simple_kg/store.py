@@ -192,9 +192,19 @@ def _iso(value: datetime | None) -> str | None:
 
 
 def _document_filter(
-    query: str | None, status: str | None, label: str | None
+    query: str | None,
+    status: str | None,
+    label: str | None,
+    *,
+    min_out: int | None = None,
+    max_out: int | None = None,
+    min_in: int | None = None,
+    max_in: int | None = None,
 ) -> tuple[str, list[str | int | None]]:
-    """Build the WHERE clause and parameters shared by the viewer's document queries."""
+    """Build the WHERE clause and parameters shared by the viewer's document queries.
+
+    The reference counts are rows of the edges table, as in the list's Out and In columns.
+    """
     where = "WHERE (? IS NULL OR d.status = ?)"
     params: list[str | int | None] = [status, status]
     if query:
@@ -208,6 +218,17 @@ def _document_filter(
             " OR EXISTS (SELECT 1 FROM edges e WHERE e.target_id = d.id AND e.label = ?))"
         )
         params += [label, label]
+    out_count = "(SELECT count(*) FROM edges e WHERE e.source_id = d.id)"
+    in_count = "(SELECT count(*) FROM edges e WHERE e.target_id = d.id)"
+    for count, op, bound in (
+        (out_count, ">=", min_out),
+        (out_count, "<=", max_out),
+        (in_count, ">=", min_in),
+        (in_count, "<=", max_in),
+    ):
+        if bound is not None:
+            where += f" AND {count} {op} ?"
+            params.append(bound)
     return where, params
 
 
@@ -754,6 +775,10 @@ class Store:
         query: str | None = None,
         status: str | None = None,
         label: str | None = None,
+        min_out: int | None = None,
+        max_out: int | None = None,
+        min_in: int | None = None,
+        max_in: int | None = None,
         offset: int = 0,
         limit: int = 100,
     ) -> tuple[int, list[dict[str, Any]]]:
@@ -763,6 +788,10 @@ class Store:
             query: Only documents whose ID or title contains this text (any case).
             status: Only "ingested" or only "referenced" documents.
             label: Only documents carrying this label (own or from incoming references).
+            min_out: Only documents making at least this many references.
+            max_out: Only documents making at most this many references.
+            min_in: Only documents receiving at least this many references.
+            max_in: Only documents receiving at most this many references.
             offset: Rows to skip.
             limit: Most rows to return.
 
@@ -770,7 +799,9 @@ class Store:
             The number of matching documents, and for each document on the page its id,
             title, status and reference counts out and in.
         """
-        where, params = _document_filter(query, status, label)
+        where, params = _document_filter(
+            query, status, label, min_out=min_out, max_out=max_out, min_in=min_in, max_in=max_in
+        )
         total = int(
             self._conn.execute(f"SELECT count(*) FROM documents d {where}", params).fetchone()[0]
         )
@@ -799,6 +830,10 @@ class Store:
         query: str | None = None,
         status: str | None = None,
         label: str | None = None,
+        min_out: int | None = None,
+        max_out: int | None = None,
+        min_in: int | None = None,
+        max_in: int | None = None,
     ) -> list[str]:
         """Return the ID of every document matching the viewer's list filters, sorted.
 
@@ -806,13 +841,32 @@ class Store:
             query: Only documents whose ID or title contains this text (any case).
             status: Only "ingested" or only "referenced" documents.
             label: Only documents carrying this label (own or from incoming references).
+            min_out: Only documents making at least this many references.
+            max_out: Only documents making at most this many references.
+            min_in: Only documents receiving at least this many references.
+            max_in: Only documents receiving at most this many references.
 
         Returns:
             The matching document IDs, in the same order as document_page.
         """
-        where, params = _document_filter(query, status, label)
+        where, params = _document_filter(
+            query, status, label, min_out=min_out, max_out=max_out, min_in=min_in, max_in=max_in
+        )
         rows = self._conn.execute(f"SELECT d.id FROM documents d {where} ORDER BY d.id", params)
         return [str(r["id"]) for r in rows]
+
+    def reference_count_max(self) -> tuple[int, int]:
+        """Return the most references any one document makes and the most it receives.
+
+        Returns:
+            (most out, most in), counted like the viewer list's Out and In columns; (0, 0)
+            when there are no references.
+        """
+        row = self._conn.execute(
+            "SELECT (SELECT max(n) FROM (SELECT count(*) AS n FROM edges GROUP BY source_id)),"
+            " (SELECT max(n) FROM (SELECT count(*) AS n FROM edges GROUP BY target_id))"
+        ).fetchone()
+        return int(row[0] or 0), int(row[1] or 0)
 
     def stats(self) -> dict[str, Any]:
         """Return totals: documents by status, references, labels, overlaps and the last run."""

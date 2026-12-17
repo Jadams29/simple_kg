@@ -18,6 +18,12 @@ Stop it with Ctrl+C. The viewer only answers this computer and never changes the
 
 - Every document in the database, 100 at a time (**Show more** loads the next ones).
 - Search by ID or title; filter by processed / referenced-only and by label.
+- Filter by reference counts with the **Out** and **In** sliders: drag either end, or type a number
+  in the box at that end, to keep only documents making (Out) or receiving (In) between a minimum and
+  a maximum number of references. For example, Out from 50 up to the maximum lists the documents making 50 or more
+  references; In from 10 up to the maximum plus Out from 0 to 0 lists documents cited at least 10 times that cite
+  nothing. A slider left at both ends filters nothing. The counts are for the whole database, as
+  in the Out and In columns.
 - Each row shows the status dot, ID, title, and how many references the document makes (**Out**)
   and receives (**In**).
 - Tick documents to select them; **Clear** unticks them all. Ticks are kept while you search.
@@ -47,10 +53,13 @@ block says how many were left out.
 
 ## The graph (right)
 
-- **Documents**: processed ones are solid blue dots, referenced-only ones are hollow orange rings.
-  Bigger means referenced more often. Ticked documents have a double ring.
+- **Documents**: solid dots, as in 3D: processed ones blue, referenced-only ones orange.
+  Bigger means referenced more often; ticked documents are drawn larger still and named in bold.
+  The document whose details are open has a dark ring.
 - **References**: arrows from the citing document to the cited one, coloured by label.
-- **Hover** a document to highlight its direct connections. Names appear as you zoom in.
+- **Hover** a document to highlight its direct connections and show its ID and title. Names appear
+  as you zoom in. The hover target never gets smaller than a few pixels, so dots stay easy to
+  point at when zoomed far out.
 - **Click** a document for its details: title, author, dates, pages, file, and lists of
   **References** and **Referenced by** with label and pages. Click an ID in a list to jump to it.
   "N more not in this graph" counts references to documents outside the drawing.

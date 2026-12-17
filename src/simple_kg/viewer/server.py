@@ -47,7 +47,7 @@ _ASSETS: dict[str, str] = {
 }
 _PAGE_CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-    "img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; "
+    "img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'self'; "
     "frame-ancestors 'none'"
 )
 _NOT_ALLOWED = HTTPStatus.METHOD_NOT_ALLOWED
@@ -94,8 +94,18 @@ def _choice(params: dict[str, list[str]], name: str, choices: tuple[str, ...], d
     return value
 
 
-def _list_filters(params: dict[str, list[str]]) -> dict[str, str | None]:
-    """Read the document list filters (q, status, label) shared by the list endpoints."""
+def _bound(params: dict[str, list[str]], name: str) -> int | None:
+    """Read an optional reference-count bound; absent or empty means no bound."""
+    if not _one(params, name):
+        return None
+    return _int(params, name, 0, 0, 10**9)
+
+
+def _list_filters(params: dict[str, list[str]]) -> dict[str, Any]:
+    """Read the document list filters shared by the list endpoints.
+
+    They are q, status, label and the reference-count bounds min_out, max_out, min_in, max_in.
+    """
     status = _one(params, "status") or None
     if status not in (None, "ingested", "referenced"):
         raise BadRequest("status must be ingested or referenced")
@@ -103,6 +113,7 @@ def _list_filters(params: dict[str, list[str]]) -> dict[str, str | None]:
         "query": _one(params, "q") or None,
         "status": status,
         "label": _one(params, "label") or None,
+        **{name: _bound(params, name) for name in ("min_out", "max_out", "min_in", "max_in")},
     }
 
 
@@ -256,11 +267,14 @@ class _Handler(BaseHTTPRequestHandler):
     def _info(self, params: dict[str, list[str]]) -> None:
         with Store(self.db_path, read_only=True) as store:
             stats = store.stats()
+            max_out, max_in = store.reference_count_max()
         self._json(
             {
                 "database": self.db_path.name,
                 "documents": stats["documents"],
                 "labels": sorted(stats["labels"]),
+                "max_out": max_out,
+                "max_in": max_in,
             }
         )
 

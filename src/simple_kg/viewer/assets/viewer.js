@@ -8,7 +8,7 @@
   var PAGE = 100;
   var root = document.getElementById("viewer");
   var ticked = new Map();          // id -> {id, title, status}
-  var listState = { q: "", status: "", label: "", offset: 0, total: 0 };
+  var listState = { q: "", status: "", label: "", offset: 0, total: 0, counts: {} };
   var draw = { hops: 1, direction: "both", labels: null, mode: "2d" };
   var allLabels = [];
   var view = null;                 // the mounted graph (SimpleKG.mount result)
@@ -78,6 +78,9 @@
     el("option", { value: "referenced", text: "Referenced only" })
   ]);
   var labelSel = el("select", { "aria-label": "Filter by label" }, [el("option", { value: "", text: "All labels" })]);
+  var outRange = rangeFilter("out", "Out", "References the document makes");
+  var inRange = rangeFilter("in", "In", "References made to the document");
+  var counts = el("div", { class: "kv-counts", hidden: true }, [outRange.node, inRange.node]);
   var list = el("ul", { class: "kv-list", "aria-label": "Documents" });
   var listNote = el("p", { class: "kv-note", hidden: true });
   var moreBtn = el("button", { type: "button", onclick: function () { loadList(false); } });
@@ -106,7 +109,7 @@
 
   var register = el("aside", { class: "kv-register" }, [
     el("header", { class: "kv-head" }, [el("h1", { text: "Reference graph" }), dbLine]),
-    el("div", { class: "kv-search" }, [search, el("div", { class: "kv-filters" }, [statusSel, labelSel])]),
+    el("div", { class: "kv-search" }, [search, el("div", { class: "kv-filters" }, [statusSel, labelSel]), counts]),
     el("div", { class: "kv-bulk" }, [selectAllBtn, clearBtn, selectNote]),
     el("div", { class: "kv-colhead", "aria-hidden": "true" }, [
       el("span"), el("span"), el("span", { text: "Document" }), el("span", { text: "Out" }), el("span", { text: "In" })
@@ -137,6 +140,78 @@
   var sheet = el("main", { class: "kv-sheet" }, [graphBox, empty, busy]);
   root.appendChild(el("div", { class: "kv" }, [register, sheet]));
 
+  // -- reference-count filters ------------------------------------------------------------------
+  // A two-handle slider with editable ends: show documents making (out) or receiving (in) between
+  // min and max references. Ends left at 0 and the database maximum send no bound.
+  // Above 60 the slider moves on a squared scale, so the low counts most documents have stay easy to pick.
+  var countTimer = 0;
+  function rangeFilter(dir, name, title) {
+    var max = 0, a = 0, b = 0, steps = 1, power = 1;
+    var lo = el("input", { type: "range", min: 0, value: 0, "aria-label": "Fewest " + name + " references" });
+    var hi = el("input", { type: "range", min: 0, value: 0, "aria-label": "Most " + name + " references" });
+    var minBox = el("input", { type: "number", min: 0, value: 0, "aria-label": "Fewest " + name + " references" });
+    var maxBox = el("input", { type: "number", min: 0, value: 0, "aria-label": "Most " + name + " references" });
+    var fill = el("span", { class: "kv-fill" });
+    var node = el("div", { class: "kv-range", title: title }, [
+      el("span", { class: "kv-range-name", text: name }), minBox, el("div", { class: "kv-track" }, [fill, lo, hi]), maxBox
+    ]);
+    function toVal(p) { return Math.round(max * Math.pow(p / steps, power)); }
+    function toPos(v) { return max ? Math.round(steps * Math.pow(v / max, 1 / power)) : 0; }
+    function render() {
+      lo.value = toPos(a);
+      hi.value = toPos(b);
+      minBox.value = a;
+      maxBox.value = b;
+      var pa = steps ? lo.value / steps : 0, pb = steps ? hi.value / steps : 1;
+      fill.style.left = "calc(8px + (100% - 16px) * " + pa + ")";
+      fill.style.width = "calc((100% - 16px) * " + (pb - pa) + ")";
+      lo.style.zIndex = pa > 0.5 ? 3 : 1;  // the low handle on top when both sit at the right end
+      node.classList.toggle("is-set", a > 0 || b < max);
+    }
+    function changed() {
+      listState.counts["min_" + dir] = a > 0 ? a : "";
+      listState.counts["max_" + dir] = b < max ? b : "";
+      clearTimeout(countTimer);
+      countTimer = setTimeout(function () { loadList(true); }, 200);
+    }
+    lo.addEventListener("input", function () {
+      if (Number(lo.value) > Number(hi.value)) lo.value = hi.value;
+      a = Math.min(toVal(Number(lo.value)), b);
+      render(); changed();
+    });
+    hi.addEventListener("input", function () {
+      if (Number(hi.value) < Number(lo.value)) hi.value = lo.value;
+      b = Math.max(toVal(Number(hi.value)), a);
+      render(); changed();
+    });
+    function typed(box, isMin) {
+      var v = Math.round(Number(box.value));
+      if (box.value === "" || !isFinite(v)) v = isMin ? 0 : max;
+      v = Math.max(0, Math.min(max, v));
+      if (isMin) { a = v; if (b < a) b = a; } else { b = v; if (a > b) a = b; }
+      render(); changed();
+    }
+    minBox.addEventListener("change", function () { typed(minBox, true); });
+    maxBox.addEventListener("change", function () { typed(maxBox, false); });
+    return {
+      node: node,
+      setMax: function (m) {
+        max = m; a = 0; b = m;
+        steps = m <= 60 ? Math.max(1, m) : 1000;
+        power = m <= 60 ? 1 : 2;
+        lo.max = hi.max = steps;
+        minBox.max = maxBox.max = m;
+        render();
+      }
+    };
+  }
+
+  function listParams() {
+    var params = { q: listState.q, status: listState.status, label: listState.label };
+    Object.keys(listState.counts).forEach(function (key) { params[key] = listState.counts[key]; });
+    return params;
+  }
+
   // -- document register ----------------------------------------------------------------------
   function docRow(doc) {
     var box = el("input", { type: "checkbox", checked: ticked.has(doc.id), "aria-label": "Draw " + doc.id });
@@ -165,8 +240,10 @@
   function loadList(reset) {
     if (reset) listState.offset = 0;
     var seq = ++listSeq;
-    var url = "/api/documents?" + query({ q: listState.q, status: listState.status, label: listState.label,
-      offset: listState.offset, limit: PAGE });
+    var params = listParams();
+    params.offset = listState.offset;
+    params.limit = PAGE;
+    var url = "/api/documents?" + query(params);
     return getJson(url).then(function (page) {
       if (seq !== listSeq) return;
       if (reset) list.textContent = "";
@@ -215,7 +292,7 @@
   // Select every document matching the list's current search and filters, loaded or not.
   function selectAll() {
     selectAllBtn.disabled = true;
-    getJson("/api/document-ids?" + query({ q: listState.q, status: listState.status, label: listState.label }))
+    getJson("/api/document-ids?" + query(listParams()))
       .then(function (body) {
         var before = ticked.size;
         body.ids.forEach(function (id) { if (!ticked.has(id)) ticked.set(id, { id: id }); });
@@ -235,7 +312,9 @@
   }
 
   function updateSelectAllLabel() {
-    var filtered = listState.q || listState.status || listState.label;
+    var bounds = listState.counts;
+    var filtered = listState.q || listState.status || listState.label ||
+      Object.keys(bounds).some(function (key) { return bounds[key] !== ""; });
     selectAllBtn.textContent = (filtered ? "Select all matching" : "Select all") +
       " (" + listState.total.toLocaleString() + ")";
     selectAllBtn.hidden = listState.total === 0;
@@ -344,22 +423,19 @@
     params.hide_status = state.hideStatus;
     params.hide_label = state.hideLabels;
     params.hide_unconnected = state.hideUnconnected ? "1" : "";
-    exportBtn.disabled = true;
-    post("/api/export", params).then(function (r) {
-      if (!r.ok) return readJson(r);
-      var match = /filename="([^"]+)"/.exec(r.headers.get("Content-Disposition") || "");
-      return r.blob().then(function (blob) {
-        var url = URL.createObjectURL(blob);
-        var link = el("a", { href: url, download: match ? match[1] : "simple-kg.html" });
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    // A plain form post: the server answers with the file as an attachment, so the browser saves
+    // it under the server's file name and this page stays as it is. (Building the file in the page
+    // and freeing it after a moment could fail in browsers that scan downloads first, e.g. Edge.)
+    var form = el("form", { method: "POST", action: "/api/export", hidden: true });
+    Object.keys(params).forEach(function (key) {
+      var value = params[key];
+      (Array.isArray(value) ? value : [value]).forEach(function (v) {
+        if (v !== null && v !== undefined && v !== "") form.appendChild(el("input", { type: "hidden", name: key, value: String(v) }));
       });
-    }).catch(function (err) {
-      staleLine.textContent = "Could not export: " + err.message;
-      staleLine.hidden = false;
-    }).then(function () { exportBtn.disabled = !view || !!inFlight; });
+    });
+    document.body.appendChild(form);
+    form.submit();
+    form.remove();
   }
 
   // -- start --------------------------------------------------------------------------------
@@ -398,6 +474,9 @@
     allLabels = info.labels;
     dbLine.textContent = info.database + ", " + plural(info.documents, "document");
     info.labels.forEach(function (label) { labelSel.appendChild(el("option", { value: label, text: label })); });
+    outRange.setMax(info.max_out);
+    inRange.setMax(info.max_in);
+    counts.hidden = !(info.max_out || info.max_in);
     return restoreFromHash();
   }).then(function () {
     buildLabelBoxes();
