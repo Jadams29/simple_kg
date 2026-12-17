@@ -9,8 +9,8 @@ database you can query and explore as an interactive 2D/3D graph.
 - *Which documents reference Document B, and on which pages of each?*
 
 !!! warning "Status: early development"
-    Reading PDFs, storage, queries, the CLI and the viewer work. Still to come: a 40,000-PDF speed
-    benchmark and publishing to the package registry; the [plan](plan.md) tracks progress.
+    Reading PDFs, storage, queries, the CLI and the viewer work. Still to come: the README and
+    publishing to the package registry; the [plan](plan.md) tracks progress.
 
 ## At a glance
 

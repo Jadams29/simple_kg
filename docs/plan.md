@@ -57,7 +57,6 @@
 - Integration: PDFs generated in tmp_path with PyMuPDF; full ingest -> update -> reprocess -> missing-file -> remove scenarios checked against expected DB contents.
 - CLI: Typer CliRunner for every command, including --json output and exit codes.
 - Viewer: graph JSON contract tests + HTML render smoke test; optional Playwright click/filter test.
-- Benchmarks: marked `slow`, excluded from the default run; ~40k synthetic PDFs measured against the performance targets.
 - Coverage gate 80%+ (pytest-cov); spec examples are the first tests written for each step.
 
 ## Steps (each: tests, mypy, ruff format/check; memory-bank updated)
@@ -68,5 +67,6 @@
 5. Ingest/update pipeline: parallel, resumable, run report.
 6. Spec api-cli.md -> review. Then query API + CLI (incl. check, remove, export).
 7. Spec viewer.md -> review. Then viewer: early prototype, then panel, filters, legend, 3D.
-8. Scale/benchmark on ~40k synthetic PDFs against the targets; tune.
-9. README, sample config, publish to the GitLab registry.
+8. README, sample config, publish to the GitLab registry.
+
+A speed test on ~40k synthetic PDFs was planned and then dropped at the user's request (2026-12-17).

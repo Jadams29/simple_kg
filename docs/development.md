@@ -3,7 +3,7 @@
 
 ```bash
 uv sync --all-groups              # dev + docs tools
-uv run pytest                     # tests (slow benchmarks excluded; -m slow to run)
+uv run pytest                     # tests
 uv run mypy                       # strict type check
 uv run ruff format --check .      # formatting
 uv run ruff check .               # lint

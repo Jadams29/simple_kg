@@ -62,8 +62,7 @@ untyped_calls_exclude = ["pymupdf", "pebble"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra --strict-markers -m 'not slow'"
-markers = ["slow: long-running benchmarks, excluded by default"]
+addopts = "-ra --strict-markers"
 
 [tool.coverage.run]
 source = ["simple_kg"]
