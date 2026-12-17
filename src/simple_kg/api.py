@@ -22,8 +22,21 @@ from simple_kg.matching import (
 from simple_kg.models import DocumentDetails, Reference, ReferencedIn
 from simple_kg.pipeline import Command, Progress, RunSummary, run_pipeline
 from simple_kg.store import RunRecord, Store, StoreError
+from simple_kg.viewer import DEFAULT_MAX_NODES, Direction, GraphView, select_graph
 
-__all__ = ["DEFAULT_DB_PATH", "CheckResult", "KnowledgeGraph", "OverlapReport", "check_pdf"]
+
+class UnknownDocumentError(LookupError):
+    """Raised when a document ID is not in the database."""
+
+
+__all__ = [
+    "DEFAULT_DB_PATH",
+    "CheckResult",
+    "KnowledgeGraph",
+    "OverlapReport",
+    "UnknownDocumentError",
+    "check_pdf",
+]
 
 DEFAULT_FILE_TIMEOUT_SECONDS = 300.0
 
@@ -369,6 +382,38 @@ class KnowledgeGraph:
             True if the document existed.
         """
         return self._store.remove(self.normalise(doc_id))
+
+    def graph_view(
+        self,
+        start: list[str],
+        *,
+        hops: int = 1,
+        direction: Direction = "both",
+        labels: list[str] | None = None,
+        max_nodes: int = DEFAULT_MAX_NODES,
+    ) -> GraphView:
+        """Choose the documents and references to draw around the start documents.
+
+        Args:
+            start: Document IDs to centre on (normalised before lookup).
+            hops: Reference steps out from the start documents.
+            direction: Follow references made ("out"), received ("in"), or "both".
+            labels: Only follow and draw references with these labels; None means all.
+            max_nodes: Most documents to include.
+
+        Raises:
+            ValueError: If start is empty.
+            UnknownDocumentError: If a start ID is not in the database.
+        """
+        if not start:
+            raise ValueError("give at least one start document")
+        ids = list(dict.fromkeys(self.normalise(doc) for doc in start))
+        for doc in ids:
+            if self._store.document(doc) is None:
+                raise UnknownDocumentError(f"unknown document {doc}")
+        return select_graph(
+            self._store, ids, hops=hops, direction=direction, labels=labels, max_nodes=max_nodes
+        )
 
     def render_graph(
         self,

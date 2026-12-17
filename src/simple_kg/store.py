@@ -784,3 +784,87 @@ class Store:
                 tuple(json.loads(row["pages"])),
                 int(row["count"]),
             )
+
+    # -- graph selection (viewer spec §3) ----------------------------------------------
+
+    def _select(self, ids: Iterable[str]) -> None:
+        """Load IDs into the temporary table temp.sel used by the selection queries."""
+        conn = self._conn
+        conn.execute("CREATE TEMP TABLE IF NOT EXISTS sel (id TEXT PRIMARY KEY) WITHOUT ROWID")
+        conn.execute("DELETE FROM temp.sel")
+        conn.executemany("INSERT OR IGNORE INTO temp.sel VALUES (?)", ((i,) for i in ids))
+
+    @staticmethod
+    def _label_filter(labels: Sequence[str] | None) -> tuple[str, list[str | None]]:
+        if labels is None:
+            return "", []
+        return " AND e.label IN (SELECT value FROM json_each(?))", [json.dumps(list(labels))]
+
+    def neighbours(
+        self, ids: Iterable[str], *, direction: str, labels: Sequence[str] | None = None
+    ) -> set[str]:
+        """Return documents one reference away from any of ids.
+
+        Args:
+            ids: Starting documents.
+            direction: "out" (documents they reference), "in" (documents that reference
+                them) or "both".
+            labels: Only follow references with these labels; None means all.
+        """
+        self._select(ids)
+        where, params = self._label_filter(labels)
+        parts: list[str] = []
+        args: list[str | None] = []
+        if direction in ("out", "both"):
+            parts.append(
+                f"SELECT e.target_id FROM edges e JOIN temp.sel s ON e.source_id = s.id{where}"
+            )
+            args += params
+        if direction in ("in", "both"):
+            parts.append(
+                f"SELECT e.source_id FROM edges e JOIN temp.sel s ON e.target_id = s.id{where}"
+            )
+            args += params
+        if not parts:
+            raise ValueError(f"direction must be out, in or both, not {direction!r}")
+        rows = self._conn.execute(" UNION ".join(parts), args)
+        return {str(row[0]) for row in rows}
+
+    def edges_among(
+        self, ids: Iterable[str], *, labels: Sequence[str] | None = None
+    ) -> list[tuple[str, str, str, tuple[int, ...], int]]:
+        """Return references whose source and target are both in ids, sorted.
+
+        Args:
+            ids: The documents.
+            labels: Only references with these labels; None means all.
+        """
+        self._select(ids)
+        where, params = self._label_filter(labels)
+        rows = self._conn.execute(
+            "SELECT e.source_id, e.target_id, e.label, e.pages, e.count FROM edges e "
+            "JOIN temp.sel a ON e.source_id = a.id JOIN temp.sel b ON e.target_id = b.id"
+            f" WHERE 1 = 1{where} ORDER BY e.source_id, e.target_id, e.label",
+            params,
+        )
+        return [(str(r[0]), str(r[1]), str(r[2]), tuple(json.loads(r[3])), int(r[4])) for r in rows]
+
+    def reference_totals(
+        self, ids: Iterable[str], *, labels: Sequence[str] | None = None
+    ) -> dict[str, tuple[int, int]]:
+        """Return (references out, references in) in the whole database for each ID.
+
+        Args:
+            ids: The documents.
+            labels: Only count references with these labels; None means all.
+        """
+        self._select(ids)
+        where, params = self._label_filter(labels)
+        rows = self._conn.execute(
+            f"SELECT s.id,"
+            f" (SELECT count(*) FROM edges e WHERE e.source_id = s.id{where}),"
+            f" (SELECT count(*) FROM edges e WHERE e.target_id = s.id{where})"
+            " FROM temp.sel s",
+            params + params,
+        )
+        return {str(r[0]): (int(r[1]), int(r[2])) for r in rows}
