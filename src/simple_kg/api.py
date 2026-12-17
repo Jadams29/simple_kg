@@ -21,9 +21,9 @@ from simple_kg.matching import (
 )
 from simple_kg.models import DocumentDetails, Reference, ReferencedIn
 from simple_kg.pipeline import Command, Progress, RunSummary, run_pipeline
-from simple_kg.store import RunRecord, Store
+from simple_kg.store import RunRecord, Store, StoreError
 
-__all__ = ["DEFAULT_DB_PATH", "CheckResult", "KnowledgeGraph", "OverlapReport"]
+__all__ = ["DEFAULT_DB_PATH", "CheckResult", "KnowledgeGraph", "OverlapReport", "check_pdf"]
 
 DEFAULT_FILE_TIMEOUT_SECONDS = 300.0
 
@@ -58,6 +58,25 @@ class OverlapReport:
     documents: list[tuple[str, tuple[str, ...]]]
 
 
+def check_pdf(pdf_path: str | Path, rules: RuleSet) -> CheckResult:
+    """Read and match one PDF without storing anything (to test rules).
+
+    Args:
+        pdf_path: The PDF.
+        rules: The rule set.
+    """
+    path = Path(pdf_path)
+    own = own_id(path, rules)
+    extracted = extract_pdf(path)
+    if isinstance(extracted, SkippedPdf):
+        return CheckResult(path, own, extracted, ())
+    pages = tuple(
+        match_page(text, rules, own=own.id, page=number)
+        for number, text in enumerate(extracted.pages, start=1)
+    )
+    return CheckResult(path, own, None, pages)
+
+
 class KnowledgeGraph:
     """A document-reference graph stored in one SQLite file.
 
@@ -72,6 +91,7 @@ class KnowledgeGraph:
         roots: list[str | Path] | None = None,
         workers: int | None = None,
         file_timeout: float | None = DEFAULT_FILE_TIMEOUT_SECONDS,
+        must_exist: bool = False,
     ) -> None:
         """Open (or create) the graph database.
 
@@ -81,8 +101,14 @@ class KnowledgeGraph:
             roots: Folders used when ingest/update are given none.
             workers: Parallel PDF readers; None means one per CPU.
             file_timeout: Seconds before a PDF is skipped as "timeout"; None means no limit.
+            must_exist: Raise StoreError instead of creating a missing database.
+
+        Raises:
+            StoreError: If must_exist is set and there is no database file.
         """
         self.db_path = Path(db_path)
+        if must_exist and not self.db_path.exists():
+            raise StoreError(f"no database at {self.db_path} (run ingest first, or pass --db)")
         self.rules = rules
         self.roots = [Path(root) for root in roots or []]
         self.workers = workers
@@ -91,7 +117,11 @@ class KnowledgeGraph:
 
     @classmethod
     def from_config(
-        cls, config_path: str | Path | None = None, *, db_path: str | Path | None = None
+        cls,
+        config_path: str | Path | None = None,
+        *,
+        db_path: str | Path | None = None,
+        must_exist: bool = False,
     ) -> Self:
         """Open the graph described by a simple-kg.yaml file.
 
@@ -99,13 +129,14 @@ class KnowledgeGraph:
             config_path: The config file; None uses ./simple-kg.yaml if it exists, else no
                 config (queries still work, ingest/update/check need rules).
             db_path: Overrides the config's db.
+            must_exist: Raise StoreError instead of creating a missing database.
 
         Raises:
             ConfigError: If the config file cannot be read or is invalid.
             RulesError: If its rules are invalid.
         """
         if config_path is None and not Path(DEFAULT_CONFIG_PATH).exists():
-            return cls(db_path if db_path is not None else DEFAULT_DB_PATH)
+            return cls(db_path if db_path is not None else DEFAULT_DB_PATH, must_exist=must_exist)
         config = load_config(config_path if config_path is not None else DEFAULT_CONFIG_PATH)
         return cls(
             db_path if db_path is not None else config.db,
@@ -113,6 +144,7 @@ class KnowledgeGraph:
             roots=list(config.roots),
             workers=config.workers,
             file_timeout=config.file_timeout_seconds,
+            must_exist=must_exist,
         )
 
     def close(self) -> None:
@@ -309,17 +341,7 @@ class KnowledgeGraph:
         Raises:
             ConfigError: If there are no rules.
         """
-        rules = self._require_rules("check")
-        path = Path(pdf_path)
-        own = own_id(path, rules)
-        extracted = extract_pdf(path)
-        if isinstance(extracted, SkippedPdf):
-            return CheckResult(path, own, extracted, ())
-        pages = tuple(
-            match_page(text, rules, own=own.id, page=number)
-            for number, text in enumerate(extracted.pages, start=1)
-        )
-        return CheckResult(path, own, None, pages)
+        return check_pdf(pdf_path, self._require_rules("check"))
 
     # -- maintenance and output ---------------------------------------------------------
 

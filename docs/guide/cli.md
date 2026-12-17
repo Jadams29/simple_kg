@@ -1,22 +1,46 @@
 <!-- docs/guide/cli.md -->
 # CLI reference
 
-Available now:
+Run `simple-kg COMMAND --help` for every option. Full behaviour: [API and CLI spec](../specs/api-cli.md).
 
-```text
-simple-kg --version
-```
+## Global options
+
+| Option | Meaning |
+|---|---|
+| `--config PATH`, `-c` | Config file (default `./simple-kg.yaml`) |
+| `--db PATH` | Database file (default: `db` in the config, else `./simple_kg.db`) |
+| `--version` | Show the version |
+
+## Commands
+
+| Command | Does |
+|---|---|
+| `simple-kg ingest [DIR ...] [--force] [--reprocess] [--workers N] [--timeout S]` | Read new and changed PDFs |
+| `simple-kg update [DIR ...] [same options]` | As ingest, and mark PDFs that have gone |
+| `simple-kg refs ID [--label L]` | What a document references, with pages |
+| `simple-kg cited-by ID [--label L]` | Where a document is referenced, by source document, with pages |
+| `simple-kg show ID` | Document details |
+| `simple-kg list [--status ingested\|referenced] [--label L]` | List documents |
+| `simple-kg overlaps` | Text matched by rules with different labels |
+| `simple-kg stats` | Totals |
+| `simple-kg report [RUN]` | Issues from the last (or a given) run |
+| `simple-kg check PDF` | Dry run on one PDF; nothing is stored |
+| `simple-kg remove ID [--yes]` | Remove a document (asks first) |
+| `simple-kg export -o FILE [--format csv\|graphml\|json]` | Export the graph |
+
+Query commands accept `--json`. With no folder, `ingest` uses `roots` from the config; `update`
+falls back to every folder ingested before. Only `ingest` and `update` create a database.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Success (including runs that skipped some PDFs) |
+| 1 | Unknown document ID or run |
+| 2 | Invalid command line |
+| 3 | Configuration or rules error |
+| 4 | Rules changed: re-run with `--reprocess` |
+| 5 | No database, unusable database, or folder not found |
 
 !!! note "Planned"
-    This feature is designed but not implemented yet. See the [plan](../plan.md) for status.
-
-```text
-simple-kg ingest DIR [--db PATH] [--force] [--reprocess]
-simple-kg update DIR [--db PATH] [--force] [--reprocess]
-simple-kg refs ID [--label L] [--json]
-simple-kg cited-by ID [--label L] [--json]
-simple-kg check PDF
-simple-kg remove ID
-simple-kg export --format csv|graphml -o FILE
-simple-kg viz [--mode 2d|3d] [--start ID ...] [--hops N] -o FILE
-```
+    `simple-kg viz` (interactive graph viewer) arrives in step 7. See the [plan](../plan.md).

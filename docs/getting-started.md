@@ -17,9 +17,6 @@ uv run simple-kg --version
 
 ## First run
 
-!!! note "Planned"
-    This feature is designed but not implemented yet. See the [plan](plan.md) for status.
-
 1. Create `simple-kg.yaml` with your [rules](guide/rules.md).
 2. Build the database from a folder of PDFs:
 
@@ -36,4 +33,4 @@ uv run simple-kg --version
     uv run simple-kg cited-by ABC-1234567
     ```
 
-4. Open a graph: `uv run simple-kg viz --start 123A4567 -o graph.html`.
+4. Open a graph (planned, step 7): `uv run simple-kg viz --start 123A4567 -o graph.html`.
