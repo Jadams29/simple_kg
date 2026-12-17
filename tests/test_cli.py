@@ -2,6 +2,7 @@
 """Tests for the command line in docs/specs/api-cli.md §4-§6."""
 
 import json
+import socket
 from pathlib import Path
 
 import pytest
@@ -224,3 +225,46 @@ def test_db_option(project: Path) -> None:
     assert run("--db", "other.db", "ingest").exit_code == 0
     assert (project / "other.db").exists()
     assert not (project / "simple_kg.db").exists()
+
+
+# -- serve (viewer spec §3) -------------------------------------------------------------------
+
+
+@pytest.fixture
+def no_serving(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Make serve_forever return at once (as after Ctrl+C) and record browser opens."""
+    opened: list[str] = []
+
+    def interrupted(self: object, poll_interval: float = 0.5) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("simple_kg.viewer.server._Server.serve_forever", interrupted)
+    monkeypatch.setattr("webbrowser.open", lambda url, *a, **k: opened.append(url))
+    return opened
+
+
+def test_serve_starts_and_stops(ingested: Path, no_serving: list[str]) -> None:
+    result = run("serve", "--port", "0", "--no-browser")
+    assert result.exit_code == 0, result.output
+    assert "Viewer running at http://127.0.0.1:" in result.output
+    assert "Stopped." in result.output
+    assert no_serving == []
+    assert run("serve", "--port", "0").exit_code == 0
+    assert len(no_serving) == 1
+    assert no_serving[0].startswith("http://127.0.0.1:")
+
+
+def test_serve_needs_a_database(project: Path, no_serving: list[str]) -> None:
+    result = run("serve", "--no-browser")
+    assert result.exit_code == 5
+    assert not (project / "simple_kg.db").exists()
+
+
+def test_serve_port_in_use(ingested: Path, no_serving: list[str]) -> None:
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        taken.listen()
+        port = taken.getsockname()[1]
+        result = run("serve", "--port", str(port), "--no-browser")
+    assert result.exit_code == 1
+    assert f"port {port} is in use" in result.output

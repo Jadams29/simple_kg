@@ -69,8 +69,17 @@
     var labelColour = {};
     labels.forEach(function (label, i) { labelColour[label] = LABEL_COLOURS[i % LABEL_COLOURS.length]; });
 
-    var show = { labels: {}, status: { ingested: true, referenced: true }, hideIsolated: false };
-    labels.forEach(function (label) { show.labels[label] = true; });
+    // Show/hide state; options.initial carries it over when the viewer redraws.
+    var initial = (options && options.initial) || {};
+    var hiddenStatus = initial.hideStatus || [];
+    var hiddenLabels = initial.hideLabels || [];
+    var show = {
+      labels: {},
+      status: { ingested: hiddenStatus.indexOf("ingested") < 0, referenced: hiddenStatus.indexOf("referenced") < 0 },
+      hideIsolated: !!initial.hideUnconnected
+    };
+    labels.forEach(function (label) { show.labels[label] = hiddenLabels.indexOf(label) < 0; });
+    var placeholder = (options && options.findPlaceholder) || "Find a document by ID or title";
     var hovered = null;
     var hoverNeighbours = {};
     var selected = null;
@@ -82,7 +91,7 @@
     var stage = el("div", { class: "skg-stage" });
     var sheet = el("aside", { class: "skg-sheet", hidden: true, "aria-label": "Document details" });
     var searchBox = el("input", {
-      type: "search", placeholder: "Find a document by ID or title", "aria-label": "Find a document"
+      type: "search", placeholder: placeholder, "aria-label": "Find a document in the graph"
     });
     var findMsg = el("p", { class: "skg-find-msg", hidden: true, role: "status" });
     var find = el("form", { class: "skg-find", role: "search", onsubmit: function (e) { e.preventDefault(); findDocument(searchBox.value); } }, [
@@ -103,17 +112,17 @@
     }
     var layers = el("section", { class: "skg-layers", "aria-label": "Layers" }, [
       el("h2", { text: "Documents" }),
-      row(el("span", { class: "skg-glyph is-processed" }), STATUS.ingested.name, statusCount("ingested"), true,
+      row(el("span", { class: "skg-glyph is-processed" }), STATUS.ingested.name, statusCount("ingested"), show.status.ingested,
         function (on) { show.status.ingested = on; refresh(); }),
-      row(el("span", { class: "skg-glyph is-referenced" }), STATUS.referenced.name, statusCount("referenced"), true,
+      row(el("span", { class: "skg-glyph is-referenced" }), STATUS.referenced.name, statusCount("referenced"), show.status.referenced,
         function (on) { show.status.referenced = on; refresh(); }),
       labels.length ? el("h2", { text: "References" }) : null
     ].concat(labels.map(function (label) {
-      return row(el("span", { class: "skg-glyph is-link", style: "--c:" + labelColour[label] }), label, labelCount(label), true,
+      return row(el("span", { class: "skg-glyph is-link", style: "--c:" + labelColour[label] }), label, labelCount(label), show.labels[label],
         function (on) { show.labels[label] = on; refresh(); });
     })).concat([
       el("div", { class: "skg-divider" }),
-      row(el("span", { class: "skg-glyph is-switch" }), "Hide unconnected", null, false,
+      row(el("span", { class: "skg-glyph is-switch" }), "Hide unconnected", null, show.hideIsolated,
         function (on) { show.hideIsolated = on; refresh(); }, "is-option")
     ]));
 
@@ -301,14 +310,19 @@
     function resize() {
       graph.width(stage.clientWidth).height(stage.clientHeight);
     }
-    if (window.ResizeObserver) new ResizeObserver(resize).observe(stage);
+    var observer = window.ResizeObserver ? new ResizeObserver(resize) : null;
+    if (observer) observer.observe(stage);
     else window.addEventListener("resize", resize);
     resize();
     function fit(ms) {
       // Leave room for the layers panel and title block floating over the drawing.
       graph.zoomToFit(ms, 120);
+      // A small graph would fill the screen with huge dots; stop at a readable scale.
+      if (mode === "2d") {
+        setTimeout(function () { if (graph.zoom() > 2.2) graph.zoom(2.2, 300); }, ms + 30);
+      }
     }
-    setTimeout(function () { fit(500); }, 1400);
+    var fitTimer = setTimeout(function () { fit(500); }, 1400);
 
     function refresh() {
       computeConnected();
@@ -403,11 +417,31 @@
       select(match, true);
     }
 
-    document.addEventListener("keydown", function (e) {
+    function onKey(e) {
       if (e.key === "Escape" && selected) select(null);
-    });
+    }
+    document.addEventListener("keydown", onKey);
 
-    return { graph: graph, select: select, find: findDocument, refresh: refresh };
+    function state() {
+      return {
+        hideStatus: Object.keys(show.status).filter(function (s) { return !show.status[s]; }),
+        hideLabels: labels.filter(function (label) { return !show.labels[label]; }),
+        hideUnconnected: show.hideIsolated
+      };
+    }
+
+    function destroy() {
+      clearTimeout(fitTimer);
+      document.removeEventListener("keydown", onKey);
+      if (observer) observer.disconnect();
+      else window.removeEventListener("resize", resize);
+      graph.pauseAnimation();
+      if (graph._destructor) graph._destructor();
+      container.textContent = "";
+      container.classList.remove("skg", "has-sheet");
+    }
+
+    return { graph: graph, select: select, find: findDocument, refresh: refresh, state: state, destroy: destroy };
   }
 
   window.SimpleKG = { mount: mount };

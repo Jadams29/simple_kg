@@ -1,1 +1,95 @@
-/* src/simple_kg/viewer/assets/viewer.css */
+/* src/simple_kg/viewer/assets/viewer.css
+   The serve page: a document register on the left, the drawing sheet (graph.css) on the right. */
+#viewer { height: 100%; }
+.kv { display: grid; grid-template-columns: 372px 1fr; grid-template-rows: 100%; height: 100vh; overflow: hidden; }
+.kv-register {
+  display: flex; flex-direction: column; min-height: 0; background: var(--paper-raised);
+  border-right: 1.5px solid var(--ink);
+}
+.kv-head { padding: 16px 18px 12px; border-bottom: 1px solid var(--rule); }
+.kv-head h1 { margin: 0; font-size: 19px; font-weight: 600; letter-spacing: .01em; }
+.kv-head p { margin: 2px 0 0; color: var(--ink-soft); font-size: 13px; overflow-wrap: anywhere; }
+
+.kv-search { padding: 12px 18px 10px; display: grid; gap: 8px; border-bottom: 1px solid var(--rule); }
+.kv-search input, .kv-search select {
+  width: 100%; border: 1px solid var(--rule); border-radius: 6px; background: var(--paper-raised);
+  padding: 8px 10px; color: var(--ink);
+}
+.kv-search input:focus-visible, .kv-search select:focus-visible { outline: none; border-color: var(--focus); box-shadow: 0 0 0 1px var(--focus); }
+.kv-filters { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+.kv-colhead, .kv-doc {
+  display: grid; grid-template-columns: 22px 14px minmax(0, 1fr) 38px 38px; align-items: center; gap: 8px;
+  padding: 0 18px;
+}
+.kv-colhead { padding-top: 8px; padding-bottom: 6px; font-size: 12px; color: var(--ink-faint); border-bottom: 1px solid var(--rule); }
+.kv-colhead span:nth-child(n+4), .kv-doc .kv-num { text-align: right; }
+.kv-list { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 0; list-style: none; }
+.kv-doc { min-height: 48px; border-bottom: 1px solid var(--grid); cursor: pointer; }
+.kv-doc:hover { background: var(--paper); }
+.kv-doc.is-ticked { background: #E8F0F9; }
+.kv-doc input { width: 16px; height: 16px; margin: 0; accent-color: var(--processed); cursor: pointer; }
+.kv-doc .skg-glyph { width: 10px; height: 10px; }
+.kv-doc .skg-glyph.is-referenced { border-width: 2px; }
+.kv-id { display: block; font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kv-title { display: block; color: var(--ink-soft); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kv-title.is-empty { color: var(--ink-faint); }
+.kv-num { color: var(--ink-soft); font-size: 13px; }
+.kv-more { padding: 10px 18px 14px; }
+.kv-more button, .kv-link {
+  border: 0; background: none; padding: 0; cursor: pointer; color: var(--processed);
+  text-decoration: underline; text-decoration-color: var(--rule); text-underline-offset: 3px;
+}
+.kv-more button:hover, .kv-link:hover { text-decoration-color: currentColor; }
+.kv-note { margin: 0; padding: 14px 18px; color: var(--ink-faint); font-size: 13px; }
+
+/* Drawing options, pinned to the bottom of the register */
+.kv-draw { border-top: 1.5px solid var(--ink); padding: 12px 18px 16px; display: grid; gap: 10px; }
+.kv-ticked { display: flex; justify-content: space-between; align-items: baseline; font-size: 14px; }
+.kv-ticked strong { font-weight: 600; }
+.kv-opt { display: grid; grid-template-columns: 96px 1fr; align-items: center; gap: 8px; margin: 0; padding: 0; border: 0; }
+.kv-opt legend { float: left; padding: 0; color: var(--ink-soft); font-size: 13px; }
+.kv-opt > span { color: var(--ink-soft); font-size: 13px; }
+.kv-seg { display: flex; border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; }
+.kv-seg label { flex: 1; position: relative; text-align: center; cursor: pointer; font-size: 13px; }
+.kv-seg label + label { border-left: 1px solid var(--rule); }
+.kv-seg input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.kv-seg span { display: block; padding: 5px 4px; color: var(--ink-soft); }
+.kv-seg input:checked + span { background: var(--ink); color: var(--paper-raised); }
+.kv-seg input:focus-visible + span { outline: 2px solid var(--focus); outline-offset: -2px; }
+.kv-labels { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; }
+.kv-labels label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.kv-labels input { margin: 0; accent-color: var(--ink); }
+.kv-export {
+  margin-top: 2px; border: 0; border-radius: 6px; padding: 10px 14px; cursor: pointer;
+  background: var(--ink); color: var(--paper-raised); font-weight: 600;
+}
+.kv-export:hover { background: #2C4258; }
+.kv-export:disabled { background: var(--rule); color: var(--ink-faint); cursor: not-allowed; }
+
+/* The drawing sheet */
+.kv-sheet { position: relative; min-width: 0; height: 100%; }
+.kv-sheet > .kv-graph { position: absolute; inset: 0; }
+.kv-empty {
+  position: absolute; inset: 0; display: grid; place-content: center; text-align: center; padding: 24px;
+  background-color: var(--paper);
+  background-image:
+    linear-gradient(var(--grid-major) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid-major) 1px, transparent 1px),
+    linear-gradient(var(--grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+  background-size: 160px 160px, 160px 160px, 32px 32px, 32px 32px;
+}
+.kv-empty[hidden] { display: none; }
+.kv-empty p { margin: 0; max-width: 36ch; font-size: 16px; color: var(--ink-soft); }
+.kv-empty p.is-error { color: #A3361F; }
+.kv-busy {
+  position: absolute; top: 16px; left: 50%; transform: translateX(-50%); z-index: 5;
+  background: var(--ink); color: var(--paper-raised); border-radius: 4px; padding: 5px 12px; font-size: 13px;
+}
+.kv-busy[hidden] { display: none; }
+
+@media (max-width: 860px) {
+  .kv { grid-template-columns: 1fr; grid-template-rows: 55% 45%; }
+  .kv-register { border-right: 0; border-bottom: 1.5px solid var(--ink); }
+}

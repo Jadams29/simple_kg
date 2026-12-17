@@ -4,6 +4,7 @@
 import json
 import sqlite3
 import sys
+import webbrowser
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
@@ -19,6 +20,7 @@ from simple_kg.export import node_fields
 from simple_kg.matching import RulesError
 from simple_kg.pipeline import RulesChangedError, RunSummary
 from simple_kg.store import StoreError
+from simple_kg.viewer.server import DEFAULT_PORT, make_server
 
 app = typer.Typer(
     help="Extract document references from PDFs into a queryable graph.",
@@ -498,3 +500,36 @@ def export(
         except ValueError as exc:
             raise typer.BadParameter(str(exc), param_hint="--output/--format") from exc
     typer.echo(f"Wrote {written}")
+
+
+# -- viewer -------------------------------------------------------------------------------
+
+
+@app.command()
+def serve(
+    ctx: typer.Context,
+    port: Annotated[
+        int, typer.Option("--port", min=0, max=65535, help="Port on 127.0.0.1 (default 8765).")
+    ] = DEFAULT_PORT,
+    no_browser: Annotated[
+        bool, typer.Option("--no-browser", help="Do not open the browser.")
+    ] = False,
+) -> None:
+    """Open the viewer: tick documents in a list to draw their references (this computer only)."""
+    with _graph(ctx) as kg:
+        db_path = kg.db_path
+    try:
+        server = make_server(db_path, port=port)
+    except OSError:
+        _fail(f"port {port} is in use; try --port {port + 1}", EXIT_UNKNOWN)
+    url = f"http://127.0.0.1:{server.server_address[1]}/"
+    typer.echo(f"Viewer running at {url}  (press Ctrl+C to stop)")
+    if not no_browser:
+        webbrowser.open(url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    typer.echo("Stopped.")
