@@ -33,4 +33,4 @@ uv run simple-kg --version
     uv run simple-kg cited-by ABC-1234567
     ```
 
-4. Open a graph (planned, step 7): `uv run simple-kg viz --start 123A4567 -o graph.html`.
+4. Explore the graph (planned, step 7): `uv run simple-kg serve` opens the viewer in your browser.

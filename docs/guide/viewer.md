@@ -4,7 +4,8 @@
 !!! note "Planned"
     This feature is designed but not implemented yet. See the [plan](../plan.md) for status.
 
-`simple-kg viz` / `KnowledgeGraph.render_graph()` writes one self-contained HTML file that works offline.
+`simple-kg serve` opens the viewer in your browser: pick documents from the list, draw them, and use
+**Export HTML** to save what is on screen as one 2D or 3D file that works offline.
 
 - **2D** (force-graph) or **3D** (3d-force-graph).
 - **Colours**: ingested documents vs referenced-only documents; edges coloured by label; legend.

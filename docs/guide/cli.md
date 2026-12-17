@@ -43,4 +43,5 @@ falls back to every folder ingested before. Only `ingest` and `update` create a 
 | 5 | No database, unusable database, or folder not found |
 
 !!! note "Planned"
-    `simple-kg viz` (interactive graph viewer) arrives in step 7. See the [plan](../plan.md).
+    `simple-kg serve` (the interactive graph viewer, with an Export HTML button) arrives in step 7.
+    See the [plan](../plan.md).

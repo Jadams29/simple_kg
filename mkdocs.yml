@@ -57,5 +57,6 @@ nav:
       - Matching: specs/matching.md
       - Storage: specs/storage.md
       - API and CLI: specs/api-cli.md
+      - Viewer: specs/viewer.md
   - Development: development.md
   - Plan: plan.md
