@@ -4,7 +4,7 @@
 import html
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from functools import cache
@@ -97,6 +97,41 @@ def select_graph(
         for s, t, label, pages, count in store.edges_among(kept, labels=labels)
     ]
     return GraphView(nodes, links, left_out)
+
+
+def filter_view(
+    view: GraphView,
+    *,
+    hide_status: Collection[str] = (),
+    hide_labels: Collection[str] = (),
+    hide_unconnected: bool = False,
+) -> GraphView:
+    """Apply the page's show/hide filters, so an export holds exactly what is drawn.
+
+    Mirrors the filters in graph.js: a hidden status hides its documents and their
+    references; a hidden label hides its references; "hide unconnected" then hides
+    documents with no shown reference, except the start documents.
+
+    Args:
+        view: The selected graph.
+        hide_status: Statuses to hide ("ingested", "referenced").
+        hide_labels: Reference labels to hide.
+        hide_unconnected: Hide documents left without a shown reference.
+
+    Returns:
+        The filtered graph (left_out unchanged).
+    """
+    nodes = [node for node in view.nodes if node["status"] not in hide_status]
+    shown = {node["id"] for node in nodes}
+    links = [
+        link
+        for link in view.links
+        if link["label"] not in hide_labels and link["source"] in shown and link["target"] in shown
+    ]
+    if hide_unconnected:
+        linked = {link["source"] for link in links} | {link["target"] for link in links}
+        nodes = [node for node in nodes if node["start"] or node["id"] in linked]
+    return GraphView(nodes, links, view.left_out)
 
 
 @cache

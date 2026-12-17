@@ -194,16 +194,30 @@ def _iso(value: datetime | None) -> str | None:
 class Store:
     """The SQLite file holding the graph. Use one Store per process; one writer at a time."""
 
-    def __init__(self, path: str | Path) -> None:
+    def __init__(self, path: str | Path, *, read_only: bool = False) -> None:
         """Open (creating or migrating) the database.
 
         Args:
             path: SQLite file path.
+            read_only: Open an existing file so that no statement can change it (the viewer).
 
         Raises:
-            StoreError: If the file was created by a newer schema version.
+            StoreError: If the file was created by a newer schema version, or read_only is set
+                and the file does not exist or needs upgrading.
         """
         self.path = Path(path)
+        if read_only:
+            if not self.path.is_file():
+                raise StoreError(f"no database at {self.path}")
+            uri = self.path.resolve().as_uri() + "?mode=ro"
+            self._conn = sqlite3.connect(
+                uri, uri=True, isolation_level=None, check_same_thread=False
+            )
+            self._conn.row_factory = sqlite3.Row
+            if self.schema_version != SCHEMA_VERSION:
+                self._conn.close()
+                raise StoreError(f"{self.path} needs upgrading: run simple-kg update first")
+            return
         self._conn = sqlite3.connect(self.path, isolation_level=None)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA journal_mode = WAL")
@@ -718,6 +732,63 @@ class Store:
             params += [label, label]
         rows = self._conn.execute(sql + " ORDER BY id", params).fetchall()
         return [doc for row in rows if (doc := self.document(str(row["id"]))) is not None]
+
+    def document_page(
+        self,
+        *,
+        query: str | None = None,
+        status: str | None = None,
+        label: str | None = None,
+        offset: int = 0,
+        limit: int = 100,
+    ) -> tuple[int, list[dict[str, Any]]]:
+        """Return one page of the document list for the viewer, sorted by ID.
+
+        Args:
+            query: Only documents whose ID or title contains this text (any case).
+            status: Only "ingested" or only "referenced" documents.
+            label: Only documents carrying this label (own or from incoming references).
+            offset: Rows to skip.
+            limit: Most rows to return.
+
+        Returns:
+            The number of matching documents, and for each document on the page its id,
+            title, status and reference counts out and in.
+        """
+        where = "WHERE (? IS NULL OR d.status = ?)"
+        params: list[str | int | None] = [status, status]
+        if query:
+            escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            pattern = f"%{escaped}%"
+            where += r" AND (d.id LIKE ? ESCAPE '\' OR d.title LIKE ? ESCAPE '\')"
+            params += [pattern, pattern]
+        if label is not None:
+            where += (
+                " AND (EXISTS (SELECT 1 FROM json_each(d.own_labels) WHERE value = ?)"
+                " OR EXISTS (SELECT 1 FROM edges e WHERE e.target_id = d.id AND e.label = ?))"
+            )
+            params += [label, label]
+        total = int(
+            self._conn.execute(f"SELECT count(*) FROM documents d {where}", params).fetchone()[0]
+        )
+        rows = self._conn.execute(
+            "SELECT d.id, d.title, d.status,"
+            " (SELECT count(*) FROM edges e WHERE e.source_id = d.id) AS n_out,"
+            " (SELECT count(*) FROM edges e WHERE e.target_id = d.id) AS n_in"
+            f" FROM documents d {where} ORDER BY d.id LIMIT ? OFFSET ?",
+            [*params, limit, offset],
+        )
+        items = [
+            {
+                "id": str(r["id"]),
+                "title": r["title"],
+                "status": str(r["status"]),
+                "out": int(r["n_out"]),
+                "in": int(r["n_in"]),
+            }
+            for r in rows
+        ]
+        return total, items
 
     def stats(self) -> dict[str, Any]:
         """Return totals: documents by status, references, labels, overlaps and the last run."""
