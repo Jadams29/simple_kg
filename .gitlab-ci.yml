@@ -1,7 +1,9 @@
 # .gitlab-ci.yml
 # Lint, type-check and test simple-kg on every push and merge request.
+# Pushing a version tag (v1.2.3) also builds the package and publishes it to this project's
+# package registry; GitLab supplies the address and token, so nothing needs configuring.
 
-stages: [check, test, docs]
+stages: [check, test, docs, publish]
 
 variables:
   UV_CACHE_DIR: .uv-cache
@@ -57,6 +59,32 @@ pages:
     - uv run mkdocs build --strict --site-dir public
   artifacts:
     paths: [public]
+
+package:
+  stage: test
+  script:
+    - uv build
+    # Install the wheel alone (no project, no dev tools) and check the command and viewer files.
+    - uv run --isolated --no-project --with dist/*.whl simple-kg --version
+    - uv run --isolated --no-project --with dist/*.whl python -c "from simple_kg.viewer import asset; asset('viewer.html'); asset('3d-force-graph.min.js')"
+  artifacts:
+    paths: [dist]
+
+publish:
+  stage: publish
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/
+  needs: [lint, typecheck, test-linux, test-windows, package]
+  script:
+    - VERSION="v$(uv version --short)"
+    - |
+      if [ "$VERSION" != "$CI_COMMIT_TAG" ]; then
+        echo "Tag $CI_COMMIT_TAG does not match the version in pyproject.toml ($VERSION)."
+        exit 1
+      fi
+    - uv publish dist/*
+        --publish-url "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/pypi"
+        --username gitlab-ci-token --password "$CI_JOB_TOKEN"
 
 test-windows:
   stage: test

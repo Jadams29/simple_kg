@@ -1,9 +1,6 @@
 <!-- docs/guide/ingest-update.md -->
 # Ingest and update
 
-!!! note "Planned"
-    This feature is designed but not implemented yet. See the [plan](../plan.md) for status.
-
 | Command | What it does |
 |---|---|
 | `simple-kg ingest DIR` | Processes new and changed PDFs under `DIR`. |

@@ -3,25 +3,26 @@
 
 ## Install
 
-From the internal GitLab package registry (index URL provided by your team):
+From the internal GitLab package registry (its PyPI address is under **Deploy > Package registry**
+in the GitLab project):
 
 ```bash
-uv add simple-kg --index <your-gitlab-pypi-url>
+uv tool install simple-kg --index <your-gitlab-pypi-url>
 ```
 
 Check it works:
 
 ```bash
-uv run simple-kg --version
+simple-kg --version
 ```
 
 ## First run
 
-1. Create `simple-kg.yaml` with your [rules](guide/rules.md).
+1. Copy `simple-kg.example.yaml` to `simple-kg.yaml` and edit the [rules](guide/rules.md).
 2. Build the database from a folder of PDFs:
 
     ```bash
-    uv run simple-kg ingest ./pdfs
+    simple-kg ingest ./pdfs
     ```
 
     This creates `simple_kg.db` in the directory you run the command from.
@@ -29,8 +30,8 @@ uv run simple-kg --version
 3. Ask questions:
 
     ```bash
-    uv run simple-kg refs 123A4567
-    uv run simple-kg cited-by ABC-1234567
+    simple-kg refs 123A4567
+    simple-kg cited-by ABC-1234567
     ```
 
-4. Explore the graph: `uv run simple-kg serve` opens the [viewer](guide/viewer.md) in your browser.
+4. Explore the graph: `simple-kg serve` opens the [viewer](guide/viewer.md) in your browser.

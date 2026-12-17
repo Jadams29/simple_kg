@@ -46,3 +46,15 @@ def test_make_pdf_round_trip(make_pdf: MakePdf) -> None:
         assert "ABC-1234567" in doc[0].get_text()
         assert "DBR-0000042" in doc[1].get_text()
         assert doc.metadata["title"] == "Pump spec"
+
+
+def test_example_config_loads() -> None:
+    """The sample config shipped in the repository stays valid."""
+    from pathlib import Path
+
+    from simple_kg.config import load_config
+
+    config = load_config(Path(__file__).parent.parent / "simple-kg.example.yaml")
+    labels = [rule.label for rule in config.rules.rules]
+    assert labels == ["document", "document", "dbr"]
+    assert config.rules.normalise("abc-1234567") == "ABC-1234567"

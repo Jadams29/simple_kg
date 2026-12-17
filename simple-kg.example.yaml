@@ -1,0 +1,27 @@
+# simple-kg.example.yaml
+# Copy to simple-kg.yaml in the folder you run simple-kg from, then edit the rules for your documents.
+# Everything except "rules" is optional; the values shown are the defaults.
+
+# Database file (created by the first ingest).
+db: simple_kg.db
+
+# Folders read by "simple-kg ingest" when you give none on the command line.
+roots:
+  - ./pdfs
+
+# PDFs read in parallel (leave out for one per CPU).
+# workers: 4
+
+# Seconds allowed per PDF before it is skipped as "timeout"; null means no limit.
+file_timeout_seconds: 300
+
+# What counts as a reference: an ordered list of label + regular expression.
+# Several patterns may share a label. Use single quotes so backslashes need no doubling.
+# Test them on one of your PDFs with:  simple-kg check some.pdf
+rules:
+  - label: document
+    pattern: '\b\d{3}[A-Za-z]\d{4}\b'           # e.g. 123A4567
+  - label: document
+    pattern: '\b(?!DBR-)[A-Za-z]{3}-\d{7}\b'     # e.g. ABC-1234567 (but not DBR-...)
+  - label: dbr
+    pattern: '\bDBR-\d{7}\b'                     # e.g. DBR-0000042

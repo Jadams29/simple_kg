@@ -1,9 +1,6 @@
 <!-- docs/guide/rules.md -->
 # Rules file
 
-!!! note "Planned"
-    This feature is designed but not implemented yet. See the [plan](../plan.md) for status.
-
 Rules are an ordered list of `label` + `pattern` pairs in `simple-kg.yaml`. Use single quotes so
 backslashes do not need doubling.
 
@@ -23,4 +20,5 @@ rules:
 - Changing rules does nothing to existing data until you run with `--reprocess`.
 - Test rules on your own PDFs with `simple-kg check some.pdf`.
 
-The exact behaviour is defined in the matching spec (written in step 2).
+The exact behaviour is defined in the [matching spec](../specs/matching.md). A complete example
+config is in `simple-kg.example.yaml` at the top of the repository.
