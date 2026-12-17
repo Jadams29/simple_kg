@@ -1,0 +1,2 @@
+# Vendored browser libraries: keep byte-exact, no line-ending changes or text diffs.
+src/simple_kg/viewer/assets/*.min.js -text -diff linguist-vendored
