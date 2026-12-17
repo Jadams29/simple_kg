@@ -36,8 +36,11 @@ simple-kg serve [--port 8765] [--no-browser]
   described in §4 "What the graph shows". Ticked documents are outlined so they stand out.
 - If a selection would draw more than 5,000 documents, the nearest are kept (fewest hops first, then
   most connections) and the page says how many were left out.
-- **Export HTML** button: downloads the standalone file (§4) of exactly what is drawn, in the current
-  mode (2D or 3D), with the current filters applied.
+- **Export HTML** button: downloads an interactive 2D or 3D HTML file (§4), in the current mode,
+  containing exactly the graph drawn in the viewer: the same documents, references and details, with the
+  current filters applied. Not a picture: the file can be rotated, zoomed, clicked, searched and filtered.
+  Example: tick A and B; the viewer draws A, B and the documents they reference or are referenced by
+  (1 step out); the export contains those same documents and nothing else.
 - **Security**: only accepts connections from this computer and only answers requests addressed to
   `localhost`/`127.0.0.1` (blocks a known browser trick for reaching local servers from websites).
 
@@ -45,7 +48,7 @@ simple-kg serve [--port 8765] [--no-browser]
 One `.html` file that opens by double-clicking, with no internet, no server and no Python.
 A 2D file contains only the 2D library; a 3D file only the 3D library.
 
-**It contains only the graph that was on screen**: those documents, the references between them, and
+**It contains only the graph drawn in the viewer**: those documents, the references between them, and
 those documents' details. Nothing else from the database is included.
 
 **What the graph shows** (same in the viewer and in the file):
