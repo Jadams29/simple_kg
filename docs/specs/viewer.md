@@ -80,6 +80,11 @@ those documents' details. Nothing else from the database is included.
       so it keeps its proportions at every zoom. In 2D and 3D the hover target covers the drawn node plus a margin and is never
       smaller than 8 screen pixels in radius (in 3D an invisible sphere around each node, resized
       every frame for its distance from the camera).
+    - 3D layout: repulsion is limited in range and documents with no references are pulled gently toward
+      the centre, so they sit in a loose shell just outside the connected ones instead of far away;
+      spheres have a minimum size so the least-referenced documents stay visible.
+    - No document names are drawn on the graph in 2D or 3D, so large graphs stay readable; the hover
+      tooltip and the details panel name documents.
 - **References** are arrows from the citing document to the cited one, coloured by label (legend).
 - **Clicking a document** opens a side panel:
     - ID, status, labels, title, author, created, modified, page count, file path.

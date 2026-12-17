@@ -54,11 +54,11 @@ block says how many were left out.
 ## The graph (right)
 
 - **Documents**: solid dots, as in 3D: processed ones blue, referenced-only ones orange.
-  Bigger means referenced more often; ticked documents are drawn larger still and named in bold.
+  Bigger means referenced more often; ticked documents are drawn larger still.
+  No names are drawn on the graph, so large graphs stay readable.
   The document whose details are open has a dark ring.
 - **References**: arrows from the citing document to the cited one, coloured by label.
-- **Hover** a document to highlight its direct connections and show its ID and title. Names appear
-  as you zoom in. The hover target never gets smaller than a few pixels, so dots stay easy to
+- **Hover** a document to highlight its direct connections and show its ID and title. The hover target never gets smaller than a few pixels, so dots stay easy to
   point at when zoomed far out.
 - **Click** a document for its details: title, author, dates, pages, file, and lists of
   **References** and **Referenced by** with label and pages. Click an ID in a list to jump to it.
@@ -69,7 +69,8 @@ block says how many were left out.
 - The **title block** (bottom right) says what the graph is centred on, what is showing, and when and
   from which database it was made.
 
-In 3D: left-drag rotates, the wheel zooms, right-drag pans.
+In 3D: left-drag rotates, the wheel zooms, right-drag pans. Documents with no references sit in a
+loose ring just outside the rest of the graph.
 
 ## Export HTML
 

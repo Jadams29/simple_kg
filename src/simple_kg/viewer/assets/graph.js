@@ -13,7 +13,6 @@
   };
   // Muted drafting colours for reference labels; distinguishable for common colour-vision types.
   var LABEL_COLOURS = ["#0F7C78", "#8A4B8F", "#A86F00", "#5B6B7B", "#B04A2F", "#3D7A3A"];
-  var FONT = 'Bahnschrift, "DIN Alternate", "Segoe UI", system-ui, sans-serif';
 
   function el(tag, attrs, children) {
     var node = document.createElement(tag);
@@ -212,7 +211,6 @@
         .linkDirectionalArrowRelPos(1)
         .nodeCanvasObjectMode(function () { return "replace"; })
         .nodeCanvasObject(drawNode2d)
-        .onRenderFramePre(function () { labelBoxes = []; })
         .nodePointerAreaPaint(function (n, colour, ctx, scale) {
           ctx.fillStyle = colour;
           ctx.beginPath();
@@ -247,8 +245,7 @@
         .linkDirectionalArrowColor(function (l) { return labelColour[l.label]; });
     }
     if (mode === "2d") layout2d();
-
-    var labelBoxes = [];
+    else layout3d();
 
     // 2D layout: the library's default forces suit small dots, not discs up to ~18 units across, so
     // nodes piled on top of each other. Bigger nodes repel harder (capped in range so separate
@@ -260,6 +257,33 @@
         return size2d(byId[endId(l.source)]) + size2d(byId[endId(l.target)]) + 24;
       });
       graph.d3Force("collide", collideForce(function (n) { return size2d(n) + 3; }, 0.7));
+    }
+
+    // 3D layout: by default every node repels every other at any range, so a document with no
+    // references was pushed out by the whole graph, far from the rest, and fitting the view to it
+    // made everything tiny. Repulsion is capped in range and unconnected documents are pulled
+    // gently toward the centre, so they settle in a loose shell just around the connected ones.
+    function layout3d() {
+      var linked = {};
+      links.forEach(function (l) { linked[endId(l.source)] = true; linked[endId(l.target)] = true; });
+      graph.d3Force("charge").distanceMax(300);
+      graph.d3Force("unconnected", pullForce(function (n) { return !linked[n.id]; }, 0.02));
+    }
+
+    // A d3-style force pulling the chosen nodes toward the origin, in proportion to their distance.
+    function pullForce(applies, strength) {
+      var list = [];
+      function force(alpha) {
+        var k = strength * alpha;
+        list.forEach(function (n) {
+          if (!applies(n)) return;
+          n.vx -= n.x * k;
+          n.vy -= n.y * k;
+          if (n.z !== undefined) n.vz -= n.z * k;
+        });
+      }
+      force.initialize = function (nodes) { list = nodes; };
+      return force;
     }
 
     // A d3-style force pushing apart any two nodes closer than the sum of their radii. Nodes are
@@ -306,7 +330,11 @@
     var hitLoop = 0;
     var hitGeometry = null;
     var hitMaterial = null;
-    function sphereRadius(n) { return radius(n) * (n.start ? 0.7 : 0.55); }
+    // Small spheres have a floor so the least-referenced documents stay visible in a big graph.
+    function sphereRadius(n) {
+      var floor = n.status === "ingested" ? 3 : 2.6;
+      return Math.max(floor, radius(n) * (n.start ? 0.7 : 0.55));
+    }
     function updateHitTargets3d() {
       var cam = graph.camera();
       var perPx = 2 * Math.tan((cam.fov || 50) * Math.PI / 360) / Math.max(1, stage.clientHeight);
@@ -338,7 +366,8 @@
       return Math.max(drawn + 2 * px, HIT_MIN_PX * px);
     }
 
-    // 2D nodes look like the 3D ones: solid discs in the status colour, ticked documents larger.
+    // 2D nodes look like the 3D ones: solid discs in the status colour, ticked documents larger,
+    // and no names on the canvas: the hover tooltip shows ID and title, as in 3D.
     function size2d(n) { return radius(n) * (n.start ? 1.27 : 1); }
     function selectedRingRadius(n, px) { var r = size2d(n); return r + Math.max(r * 0.35, 2 * px); }
 
@@ -366,28 +395,6 @@
         ctx.lineWidth = 2 * px;
         ctx.strokeStyle = INK;
         ctx.stroke();
-      }
-      // Names: always for ticked, hovered and selected documents; for the rest once zoomed in,
-      // skipping any name that would overlap one already drawn in this frame.
-      var always = n.start || n === hovered || n === selected;
-      if (always || (scale > 1.4 && !faded(n))) {
-        var size = Math.max(11 * px, 3);
-        ctx.font = (n.start ? "600 " : "") + size + "px " + FONT;
-        var x = n.x + (n === selected ? selectedRingRadius(n, px) : r) + 4 * px;
-        var box = { x: x, y: n.y - size / 2, w: ctx.measureText(n.id).width, h: size };
-        var clear = labelBoxes.every(function (b) {
-          return box.x > b.x + b.w || b.x > box.x + box.w || box.y > b.y + b.h || b.y > box.y + box.h;
-        });
-        if (always || clear) {
-          labelBoxes.push(box);
-          ctx.textBaseline = "middle";
-          ctx.lineJoin = "round";
-          ctx.lineWidth = 3 * px;
-          ctx.strokeStyle = PAPER;
-          ctx.strokeText(n.id, x, n.y);
-          ctx.fillStyle = INK;
-          ctx.fillText(n.id, x, n.y);
-        }
       }
       ctx.restore();
     }
