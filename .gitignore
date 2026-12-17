@@ -229,3 +229,4 @@ simple_kg.db-*
 report.xml
 site/
 .playwright-mcp/
+memory-bank/
