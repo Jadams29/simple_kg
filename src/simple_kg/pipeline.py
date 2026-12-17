@@ -258,6 +258,8 @@ def _outcomes(
 
     Pool results arrive in any order; the caller stores each one in this (single writer) process.
     """
+    if not work:
+        return
     if workers <= 1 and file_timeout is None:
         for path, own in work:
             yield worker(path, own, rules)

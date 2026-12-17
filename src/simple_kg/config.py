@@ -29,7 +29,7 @@ class _AppSettings(BaseModel):
     db: Path = DEFAULT_DB_PATH
     roots: list[Path] = Field(default_factory=list)
     workers: int | None = Field(default=None, ge=1)
-    file_timeout_seconds: float = Field(default=300.0, gt=0)
+    file_timeout_seconds: float | None = Field(default=300.0, gt=0)
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,14 +40,15 @@ class Config:
         db: SQLite file; relative paths are relative to the current working directory.
         roots: PDF folders used when a command is given no folder.
         workers: Parallel PDF readers; None means one per CPU.
-        file_timeout_seconds: A PDF taking longer than this is skipped and reported.
+        file_timeout_seconds: A PDF taking longer than this is skipped and reported;
+            None (null in YAML) means no limit.
         rules: The compiled matching rules.
     """
 
     db: Path
     roots: list[Path]
     workers: int | None
-    file_timeout_seconds: float
+    file_timeout_seconds: float | None
     rules: RuleSet
 
 

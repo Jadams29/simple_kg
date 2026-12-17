@@ -1,72 +1,266 @@
 # src/simple_kg/api.py
-"""Public library API. The CLI is a thin wrapper over this module.
+"""Public library API (docs/specs/api-cli.md §3). The CLI is a thin wrapper over this module."""
 
-Method bodies are filled in by later plan steps; signatures are the contract.
-"""
-
+import os
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from types import TracebackType
+from typing import Any, Literal, Self
 
-from simple_kg.config import DEFAULT_DB_PATH
+from simple_kg.config import DEFAULT_CONFIG_PATH, DEFAULT_DB_PATH, ConfigError, load_config
+from simple_kg.export import export_graph
+from simple_kg.extract import SkippedPdf, extract_pdf
+from simple_kg.matching import (
+    LabelOverlap,
+    OwnId,
+    PageMatches,
+    RuleSet,
+    match_page,
+    normalise_id,
+    own_id,
+)
 from simple_kg.models import DocumentDetails, Reference, ReferencedIn
+from simple_kg.pipeline import Command, Progress, RunSummary, run_pipeline
+from simple_kg.store import RunRecord, Store
 
-__all__ = ["DEFAULT_DB_PATH", "KnowledgeGraph"]
+__all__ = ["DEFAULT_DB_PATH", "CheckResult", "KnowledgeGraph", "OverlapReport"]
+
+DEFAULT_FILE_TIMEOUT_SECONDS = 300.0
+
+
+@dataclass(frozen=True, slots=True)
+class CheckResult:
+    """Dry-run result for one PDF (nothing is stored).
+
+    Attributes:
+        path: The PDF.
+        own: The ID taken from its filename.
+        skipped: Why the PDF could not be read, or None.
+        pages: Matches for each page, in page order.
+    """
+
+    path: Path
+    own: OwnId
+    skipped: SkippedPdf | None
+    pages: tuple[PageMatches, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class OverlapReport:
+    """Label overlaps across the database.
+
+    Attributes:
+        pages: (source document, overlap) for text matched by rules with different labels.
+        documents: (document, labels) for IDs seen with more than one label.
+    """
+
+    pages: list[tuple[str, LabelOverlap]]
+    documents: list[tuple[str, tuple[str, ...]]]
 
 
 class KnowledgeGraph:
-    """A document-reference graph stored in one SQLite file."""
+    """A document-reference graph stored in one SQLite file.
 
-    def __init__(self, db_path: str | Path = DEFAULT_DB_PATH) -> None:
+    Use as a context manager, or call close() when done.
+    """
+
+    def __init__(
+        self,
+        db_path: str | Path = DEFAULT_DB_PATH,
+        *,
+        rules: RuleSet | None = None,
+        roots: list[str | Path] | None = None,
+        workers: int | None = None,
+        file_timeout: float | None = DEFAULT_FILE_TIMEOUT_SECONDS,
+    ) -> None:
         """Open (or create) the graph database.
 
         Args:
             db_path: SQLite file; defaults to ./simple_kg.db in the current working directory.
+            rules: Matching rules; needed by ingest, update and check.
+            roots: Folders used when ingest/update are given none.
+            workers: Parallel PDF readers; None means one per CPU.
+            file_timeout: Seconds before a PDF is skipped as "timeout"; None means no limit.
         """
         self.db_path = Path(db_path)
+        self.rules = rules
+        self.roots = [Path(root) for root in roots or []]
+        self.workers = workers
+        self.file_timeout = file_timeout
+        self._store = Store(self.db_path)
 
-    def ingest(self, root: str | Path, *, force: bool = False, reprocess: bool = False) -> None:
-        """Process the PDFs under `root` and store their references.
-
-        Args:
-            root: A PDF file or a directory searched recursively for PDFs.
-            force: Re-process files even if unchanged.
-            reprocess: Required to re-process everything after the rules changed.
-        """
-        raise NotImplementedError
-
-    def update(self, root: str | Path, *, force: bool = False, reprocess: bool = False) -> None:
-        """Like `ingest`, and also mark documents whose PDF is missing under `root`.
+    @classmethod
+    def from_config(
+        cls, config_path: str | Path | None = None, *, db_path: str | Path | None = None
+    ) -> Self:
+        """Open the graph described by a simple-kg.yaml file.
 
         Args:
-            root: A directory previously ingested.
-            force: Re-process files even if unchanged.
-            reprocess: Required to re-process everything after the rules changed.
+            config_path: The config file; None uses ./simple-kg.yaml if it exists, else no
+                config (queries still work, ingest/update/check need rules).
+            db_path: Overrides the config's db.
+
+        Raises:
+            ConfigError: If the config file cannot be read or is invalid.
+            RulesError: If its rules are invalid.
         """
-        raise NotImplementedError
+        if config_path is None and not Path(DEFAULT_CONFIG_PATH).exists():
+            return cls(db_path if db_path is not None else DEFAULT_DB_PATH)
+        config = load_config(config_path if config_path is not None else DEFAULT_CONFIG_PATH)
+        return cls(
+            db_path if db_path is not None else config.db,
+            rules=config.rules,
+            roots=list(config.roots),
+            workers=config.workers,
+            file_timeout=config.file_timeout_seconds,
+        )
+
+    def close(self) -> None:
+        """Close the database."""
+        self._store.close()
+
+    def __enter__(self) -> Self:
+        """Return the graph itself."""
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        """Close the database."""
+        self.close()
+
+    # -- building -----------------------------------------------------------------------
+
+    def ingest(
+        self,
+        *roots: str | Path,
+        force: bool = False,
+        reprocess: bool = False,
+        workers: int | None = None,
+        file_timeout: float | None = None,
+        progress: Progress | None = None,
+    ) -> RunSummary:
+        """Process new and changed PDFs under the given folders and store their references.
+
+        Args:
+            *roots: Folders (searched recursively); none means the config's roots.
+            force: Re-process files even if unchanged.
+            reprocess: Allow, and apply, a change of rules.
+            workers: Parallel readers for this run; None uses the graph's setting.
+            file_timeout: Per-file time limit for this run; None uses the graph's setting.
+            progress: Called as progress(done, total) after each file.
+
+        Returns:
+            The run summary; skipped PDFs are listed there, not raised.
+
+        Raises:
+            ConfigError: If there are no rules or no folder.
+            RulesChangedError: If the rules changed and reprocess is False.
+            FileNotFoundError: If a folder does not exist.
+        """
+        return self._run("ingest", roots, force, reprocess, workers, file_timeout, progress)
+
+    def update(
+        self,
+        *roots: str | Path,
+        force: bool = False,
+        reprocess: bool = False,
+        workers: int | None = None,
+        file_timeout: float | None = None,
+        progress: Progress | None = None,
+    ) -> RunSummary:
+        """Like ingest, and also mark documents whose PDF has gone as "referenced".
+
+        Args:
+            *roots: Folders; none means the config's roots, else every recorded root.
+            force: Re-process files even if unchanged.
+            reprocess: Allow, and apply, a change of rules.
+            workers: Parallel readers for this run; None uses the graph's setting.
+            file_timeout: Per-file time limit for this run; None uses the graph's setting.
+            progress: Called as progress(done, total) after each file.
+
+        Returns:
+            The run summary.
+
+        Raises:
+            ConfigError: If there are no rules or no folder.
+            RulesChangedError: If the rules changed and reprocess is False.
+            FileNotFoundError: If a folder does not exist.
+        """
+        return self._run("update", roots, force, reprocess, workers, file_timeout, progress)
+
+    def _run(
+        self,
+        command: Command,
+        roots: tuple[str | Path, ...],
+        force: bool,
+        reprocess: bool,
+        workers: int | None,
+        file_timeout: float | None,
+        progress: Progress | None,
+    ) -> RunSummary:
+        rules = self._require_rules(command)
+        chosen = [Path(root) for root in roots] or self.roots
+        if not chosen and command == "update":
+            chosen = self._store.roots()
+        if not chosen:
+            hint = (
+                "and no folder has been ingested yet"
+                if command == "update"
+                else "and simple-kg.yaml lists no roots"
+            )
+            raise ConfigError(f"{command}: no folder given {hint}")
+        return run_pipeline(
+            self._store,
+            rules,
+            chosen,
+            command=command,
+            force=force,
+            reprocess=reprocess,
+            workers=workers or self.workers or os.cpu_count() or 1,
+            file_timeout=file_timeout if file_timeout is not None else self.file_timeout,
+            progress=progress,
+        )
+
+    def _require_rules(self, command: str) -> RuleSet:
+        if self.rules is None:
+            raise ConfigError(
+                f"{command} needs matching rules: create simple-kg.yaml or pass rules="
+            )
+        return self.rules
+
+    # -- queries ------------------------------------------------------------------------
+
+    def normalise(self, doc_id: str) -> str:
+        """Return the canonical form of a typed document ID (uppercase, no revision)."""
+        return self.rules.normalise(doc_id) if self.rules else normalise_id(doc_id)
 
     def references_from(self, doc_id: str, *, label: str | None = None) -> list[Reference]:
-        """Return the documents that `doc_id` references, with pages.
+        """Return the documents that doc_id references, with pages.
 
         Args:
             doc_id: Document ID (normalised before lookup).
             label: Only return references with this label.
 
         Returns:
-            References sorted by target ID.
+            References sorted by target ID; empty for an unknown ID.
         """
-        raise NotImplementedError
+        return self._store.references_from(self.normalise(doc_id), label=label)
 
     def referenced_by(self, doc_id: str, *, label: str | None = None) -> list[ReferencedIn]:
-        """Return the documents that reference `doc_id`, each with its pages.
+        """Return the documents that reference doc_id, each with its pages.
 
         Args:
             doc_id: Document ID (normalised before lookup).
             label: Only return references with this label.
 
         Returns:
-            One entry per source document, sorted by source ID.
+            One entry per source document and label, sorted by source ID.
         """
-        raise NotImplementedError
+        return self._store.referenced_by(self.normalise(doc_id), label=label)
 
     def document(self, doc_id: str) -> DocumentDetails | None:
         """Return a document's details, or None if unknown.
@@ -74,18 +268,85 @@ class KnowledgeGraph:
         Args:
             doc_id: Document ID (normalised before lookup).
         """
-        raise NotImplementedError
+        return self._store.document(self.normalise(doc_id))
+
+    def documents(
+        self,
+        *,
+        status: Literal["ingested", "referenced"] | None = None,
+        label: str | None = None,
+    ) -> list[DocumentDetails]:
+        """Return documents sorted by ID.
+
+        Args:
+            status: Only ingested, or only referenced-only, documents.
+            label: Only documents carrying this label.
+        """
+        return self._store.documents(status=status, label=label)
+
+    def overlaps(self) -> OverlapReport:
+        """Return page-level and document-level label overlaps."""
+        return OverlapReport(self._store.all_page_overlaps(), self._store.multi_label_documents())
+
+    def stats(self) -> dict[str, Any]:
+        """Return totals: documents by status, references, labels, overlaps and the last run."""
+        return self._store.stats()
+
+    def report(self, run_id: int | None = None) -> RunRecord | None:
+        """Return a recorded run and its issues; the latest run if no ID is given.
+
+        Args:
+            run_id: The run number.
+        """
+        return self._store.run_report(run_id)
+
+    def check(self, pdf_path: str | Path) -> CheckResult:
+        """Read and match one PDF without storing anything (to test rules).
+
+        Args:
+            pdf_path: The PDF.
+
+        Raises:
+            ConfigError: If there are no rules.
+        """
+        rules = self._require_rules("check")
+        path = Path(pdf_path)
+        own = own_id(path, rules)
+        extracted = extract_pdf(path)
+        if isinstance(extracted, SkippedPdf):
+            return CheckResult(path, own, extracted, ())
+        pages = tuple(
+            match_page(text, rules, own=own.id, page=number)
+            for number, text in enumerate(extracted.pages, start=1)
+        )
+        return CheckResult(path, own, None, pages)
+
+    # -- maintenance and output ---------------------------------------------------------
+
+    def export(self, out_path: str | Path, *, format: str | None = None) -> Path:
+        """Export the whole graph.
+
+        Args:
+            out_path: Output file.
+            format: "csv", "graphml" or "json"; None picks it from the extension.
+
+        Returns:
+            The written path.
+        """
+        return export_graph(self._store, Path(out_path), format)
 
     def remove(self, doc_id: str) -> bool:
         """Delete a document and its outgoing references (manual correction).
+
+        A document that other documents still reference stays, as "referenced".
 
         Args:
             doc_id: Document ID (normalised before lookup).
 
         Returns:
-            True if a document was removed.
+            True if the document existed.
         """
-        raise NotImplementedError
+        return self._store.remove(self.normalise(doc_id))
 
     def render_graph(
         self,
@@ -97,13 +358,13 @@ class KnowledgeGraph:
         labels: list[str] | None = None,
         max_nodes: int = 5000,
     ) -> Path:
-        """Write a self-contained interactive HTML view of (part of) the graph.
+        """Write a self-contained interactive HTML view of (part of) the graph (step 7).
 
         Args:
             out_path: HTML file to write.
             mode: "2d" (force-graph) or "3d" (3d-force-graph).
-            start: Documents to centre on; None means the whole graph up to `max_nodes`.
-            hops: How many reference steps out from `start` to include.
+            start: Documents to centre on; None means the whole graph up to max_nodes.
+            hops: How many reference steps out from start to include.
             labels: Only include these labels.
             max_nodes: Cap on nodes written; a warning is logged when exceeded.
 

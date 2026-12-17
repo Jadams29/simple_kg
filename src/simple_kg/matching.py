@@ -30,6 +30,25 @@ _TRANSLATION: dict[int, str | None] = {
 }
 _HYPHEN_BREAK = regex.compile(r"-[ \t]*(?:\r\n|\r|\n)[ \t]*")
 _LINE_BREAK = regex.compile(r"[ \t]*(?:\r\n|\r|\n)[ \t]*")
+_DEFAULT_REVISION = regex.compile(DEFAULT_REVISION_PATTERN)
+
+
+def normalise_id(value: str, revision: regex.Pattern[str] = _DEFAULT_REVISION) -> str:
+    """Normalise a document ID (spec §4). Idempotent.
+
+    Args:
+        value: Raw ID from page text, a filename or a query.
+        revision: Compiled revision pattern; the default pattern if omitted.
+
+    Returns:
+        The canonical ID.
+    """
+    text = " ".join(value.translate(_TRANSLATION).upper().split())
+    while True:
+        stripped = revision.sub("", text).strip()
+        if stripped == text:
+            return text
+        text = stripped
 
 
 class RulesError(ValueError):
@@ -101,12 +120,7 @@ class RuleSet:
         Returns:
             The canonical ID.
         """
-        text = " ".join(value.translate(_TRANSLATION).upper().split())
-        while True:
-            stripped = self._revision.sub("", text).strip()
-            if stripped == text:
-                return text
-            text = stripped
+        return normalise_id(value, self._revision)
 
 
 @dataclass(frozen=True, slots=True)

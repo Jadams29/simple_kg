@@ -158,6 +158,31 @@ class FileRecord:
     present: bool
 
 
+@dataclass(frozen=True, slots=True)
+class RunRecord:
+    """One recorded ingest/update run (spec §3 runs and run_issues).
+
+    Attributes:
+        run_id: Run number.
+        command: "ingest" or "update".
+        roots: Folders the run covered.
+        started_at: ISO timestamp.
+        finished_at: ISO timestamp, or None if the run was interrupted.
+        status: "completed" or "interrupted".
+        counts: Counter name to value.
+        issues: (path, kind, detail) for each reported issue.
+    """
+
+    run_id: int
+    command: str
+    roots: tuple[str, ...]
+    started_at: str
+    finished_at: str | None
+    status: str
+    counts: dict[str, int]
+    issues: list[tuple[str | None, str, str]]
+
+
 def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
@@ -654,3 +679,108 @@ class Store:
             )
             for row in rows
         ]
+
+    def all_page_overlaps(self) -> list[tuple[str, LabelOverlap]]:
+        """Return every stored page-level label overlap as (source ID, overlap)."""
+        rows = self._conn.execute(
+            "SELECT source_id, page, text, labels, rule_indexes FROM label_overlaps "
+            "ORDER BY source_id, page, rowid"
+        )
+        return [
+            (
+                str(row["source_id"]),
+                LabelOverlap(
+                    page=row["page"],
+                    text=row["text"],
+                    labels=tuple(json.loads(row["labels"])),
+                    rule_indexes=tuple(json.loads(row["rule_indexes"])),
+                ),
+            )
+            for row in rows
+        ]
+
+    def documents(
+        self, *, status: str | None = None, label: str | None = None
+    ) -> list[DocumentDetails]:
+        """Return documents sorted by ID, optionally filtered.
+
+        Args:
+            status: Only "ingested" or only "referenced" documents.
+            label: Only documents carrying this label (own or from incoming references).
+        """
+        sql = "SELECT id FROM documents d WHERE (? IS NULL OR status = ?)"
+        params: list[str | None] = [status, status]
+        if label is not None:
+            sql += (
+                " AND (EXISTS (SELECT 1 FROM json_each(d.own_labels) WHERE value = ?)"
+                " OR EXISTS (SELECT 1 FROM edges e WHERE e.target_id = d.id AND e.label = ?))"
+            )
+            params += [label, label]
+        rows = self._conn.execute(sql + " ORDER BY id", params).fetchall()
+        return [doc for row in rows if (doc := self.document(str(row["id"]))) is not None]
+
+    def stats(self) -> dict[str, Any]:
+        """Return totals: documents by status, references, labels, overlaps and the last run."""
+        conn = self._conn
+        status = {
+            str(row["status"]): int(row["n"])
+            for row in conn.execute("SELECT status, count(*) AS n FROM documents GROUP BY status")
+        }
+        labels = {
+            str(row["label"]): int(row["n"])
+            for row in conn.execute(
+                "SELECT label, count(*) AS n FROM edges GROUP BY label ORDER BY label"
+            )
+        }
+        return {
+            "documents": sum(status.values()),
+            "ingested": status.get("ingested", 0),
+            "referenced": status.get("referenced", 0),
+            "references": sum(labels.values()),
+            "labels": labels,
+            "page_overlaps": conn.execute("SELECT count(*) FROM label_overlaps").fetchone()[0],
+            "multi_label_documents": len(self.multi_label_documents()),
+            "last_run": conn.execute("SELECT max(run_id) FROM runs").fetchone()[0],
+        }
+
+    def run_report(self, run_id: int | None = None) -> RunRecord | None:
+        """Return a run with its issues; the latest run if no ID is given.
+
+        Args:
+            run_id: The run, or None for the most recent.
+        """
+        if run_id is None:
+            row = self._conn.execute("SELECT * FROM runs ORDER BY run_id DESC LIMIT 1").fetchone()
+        else:
+            row = self._conn.execute("SELECT * FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+        if row is None:
+            return None
+        issues = self._conn.execute(
+            "SELECT path, kind, detail FROM run_issues WHERE run_id = ? ORDER BY rowid",
+            (row["run_id"],),
+        )
+        return RunRecord(
+            run_id=int(row["run_id"]),
+            command=str(row["command"]),
+            roots=tuple(root for root in (row["root"] or "").split(";") if root),
+            started_at=str(row["started_at"]),
+            finished_at=row["finished_at"],
+            status=str(row["status"]),
+            counts=dict(json.loads(row["counts"])),
+            issues=[(r["path"], str(r["kind"]), str(r["detail"])) for r in issues],
+        )
+
+    def iter_edges(self) -> Iterator[tuple[str, str, str, tuple[int, ...], int]]:
+        """Yield every reference as (source, target, label, pages, count), sorted."""
+        rows = self._conn.execute(
+            "SELECT source_id, target_id, label, pages, count FROM edges "
+            "ORDER BY source_id, target_id, label"
+        )
+        for row in rows:
+            yield (
+                str(row["source_id"]),
+                str(row["target_id"]),
+                str(row["label"]),
+                tuple(json.loads(row["pages"])),
+                int(row["count"]),
+            )

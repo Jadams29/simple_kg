@@ -18,18 +18,18 @@ CLI is a thin layer over the Python API, so both always behave the same.
 ```python
 from simple_kg import KnowledgeGraph
 
-with KnowledgeGraph.from_config("simple-kg.yaml") as kg:          # or KnowledgeGraph(db, rules=...)
-    summary = kg.ingest("./pdfs")                                  # RunSummary
-    summary = kg.update()                                          # config roots, else all recorded roots
-    kg.references_from("123a4567")                                 # list[Reference]
-    kg.referenced_by("ABC-1234567", label="document")              # list[ReferencedIn]
-    kg.document("123A4567")                                        # DocumentDetails | None
-    kg.documents(status="referenced", label="dbr")                 # list[DocumentDetails]
-    kg.overlaps()                                                  # page- and document-level overlaps
-    kg.stats()                                                     # counts (see §5 stats)
-    kg.check("some.pdf")                                           # dry run, no database needed
-    kg.export("graph.graphml", format="graphml")                   # csv | graphml | json
-    kg.remove("123A4567")                                          # bool
+with KnowledgeGraph.from_config("simple-kg.yaml") as kg:  # or KnowledgeGraph(db, rules=...)
+    summary = kg.ingest("./pdfs")  # RunSummary
+    summary = kg.update()  # config roots, else all recorded roots
+    kg.references_from("123a4567")  # list[Reference]
+    kg.referenced_by("ABC-1234567", label="document")  # list[ReferencedIn]
+    kg.document("123A4567")  # DocumentDetails | None
+    kg.documents(status="referenced", label="dbr")  # list[DocumentDetails]
+    kg.overlaps()  # page- and document-level overlaps
+    kg.stats()  # counts (see §5 stats)
+    kg.check("some.pdf")  # dry run, no database needed
+    kg.export("graph.graphml", format="graphml")  # csv | graphml | json
+    kg.remove("123A4567")  # bool
 ```
 - `ingest`/`update` accept one folder, several, or none (config roots; `update` then falls back to all
   recorded roots), plus `force`, `reprocess`, `workers`, `file_timeout`, `progress`.

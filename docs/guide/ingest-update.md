@@ -21,4 +21,4 @@ Behaviour:
 - Runs are resumable: each file is committed as it finishes.
 - Password-protected, corrupt and unreadable PDFs are ignored and listed in the run report.
 - PDFs are read in parallel (`workers` in `simple-kg.yaml`, default one per CPU). A PDF taking longer than
-  `file_timeout_seconds` (default 300) is skipped and reported, and the run continues.
+  `file_timeout_seconds` (default 300; `null` for no limit) is skipped and reported, and the run continues.

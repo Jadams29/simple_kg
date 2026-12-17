@@ -18,14 +18,19 @@ def test_public_api_exports() -> None:
     assert simple_kg.__version__ == "0.1.0"
 
 
-def test_default_db_is_in_working_directory() -> None:
-    assert KnowledgeGraph().db_path == DEFAULT_DB_PATH
+def test_default_db_is_in_working_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    with KnowledgeGraph() as kg:
+        assert kg.db_path == DEFAULT_DB_PATH
+    assert (tmp_path / DEFAULT_DB_PATH).exists()
     assert not DEFAULT_DB_PATH.is_absolute()
 
 
-def test_unimplemented_methods_raise() -> None:
-    with pytest.raises(NotImplementedError):
-        KnowledgeGraph().references_from("123A4567")
+def test_unimplemented_methods_raise(tmp_path: Path) -> None:
+    with KnowledgeGraph(tmp_path / "db.sqlite") as kg, pytest.raises(NotImplementedError):
+        kg.render_graph(tmp_path / "g.html")
 
 
 def test_cli_version() -> None:
