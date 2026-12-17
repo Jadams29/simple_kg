@@ -1,5 +1,6 @@
 // src/simple_kg/viewer/assets/viewer.js
-// The serve page: tick documents in the register, draw them and their neighbours, export.
+// The serve page: select documents in the register, then generate a graph of them and their
+// neighbours on demand (it never redraws by itself), abort a slow generation, export.
 // Text from the database is always inserted with textContent.
 (function () {
   "use strict";
@@ -14,7 +15,9 @@
   var filters = {};                // show/hide state carried across redraws
   var drawSeq = 0;
   var listSeq = 0;
-  var drawTimer = 0;
+  var inFlight = null;             // AbortController of the generation running now
+  var drawnKey = null;             // selectionKey() of the graph on screen
+  var MAX_HASH_STARTS = 200;       // longer selections are not kept in the address bar
 
   function el(tag, attrs, children) {
     var node = document.createElement(tag);
@@ -32,12 +35,24 @@
     return node;
   }
 
+  function readJson(r) {
+    return r.json().then(function (body) {
+      if (!r.ok) throw new Error(body.error || ("request failed (" + r.status + ")"));
+      return body;
+    });
+  }
+
   function getJson(url) {
-    return fetch(url, { headers: { Accept: "application/json" } }).then(function (r) {
-      return r.json().then(function (body) {
-        if (!r.ok) throw new Error(body.error || ("request failed (" + r.status + ")"));
-        return body;
-      });
+    return fetch(url, { headers: { Accept: "application/json" } }).then(readJson);
+  }
+
+  // POST the parameters as a form, so thousands of selected IDs do not overflow the URL.
+  function post(url, params, signal) {
+    return fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: query(params),
+      signal: signal
     });
   }
 
@@ -68,8 +83,9 @@
   var moreBtn = el("button", { type: "button", onclick: function () { loadList(false); } });
   var more = el("div", { class: "kv-more", hidden: true }, [moreBtn]);
 
-  var tickedLine = el("strong", { text: "Nothing ticked" });
+  var selectAllBtn = el("button", { type: "button", class: "kv-link", text: "Select all", onclick: selectAll });
   var clearBtn = el("button", { type: "button", class: "kv-link", text: "Clear", hidden: true, onclick: clearTicks });
+  var selectNote = el("span", { class: "kv-select-note", hidden: true, role: "status" });
 
   function segmented(name, label, items, current, onPick) {
     return el("fieldset", { class: "kv-opt" }, [
@@ -82,33 +98,42 @@
     ]);
   }
   var labelBoxes = el("div", { class: "kv-labels" });
-  var exportBtn = el("button", { type: "button", class: "kv-export", disabled: true, onclick: exportHtml, text: "Export HTML (2D)" });
+  var exportBtn = el("button", { type: "button", class: "kv-link kv-export", disabled: true, onclick: exportHtml, text: "Export HTML (2D)" });
+  var countLine = el("strong", { class: "kv-count", text: "No documents selected" });
+  var staleLine = el("span", { class: "kv-stale", hidden: true });
+  var generateBtn = el("button", { type: "button", class: "kv-generate", disabled: true, onclick: generate, text: "Generate graph" });
+  var abortBtn = el("button", { type: "button", class: "kv-abort", disabled: true, onclick: abortGeneration, text: "Abort generation" });
 
   var register = el("aside", { class: "kv-register" }, [
     el("header", { class: "kv-head" }, [el("h1", { text: "Reference graph" }), dbLine]),
     el("div", { class: "kv-search" }, [search, el("div", { class: "kv-filters" }, [statusSel, labelSel])]),
+    el("div", { class: "kv-bulk" }, [selectAllBtn, clearBtn, selectNote]),
     el("div", { class: "kv-colhead", "aria-hidden": "true" }, [
       el("span"), el("span"), el("span", { text: "Document" }), el("span", { text: "Out" }), el("span", { text: "In" })
     ]),
     list, listNote, more,
     el("section", { class: "kv-draw", "aria-label": "Drawing options" }, [
-      el("div", { class: "kv-ticked" }, [tickedLine, clearBtn]),
       segmented("hops", "Steps out", [["0", "0"], ["1", "1"], ["2", "2"], ["3", "3"]], "1",
-        function (v) { draw.hops = Number(v); scheduleDraw(); }),
+        function (v) { draw.hops = Number(v); selectionChanged(); }),
       segmented("direction", "Follow", [["both", "Both"], ["out", "Made", "References this document makes"],
         ["in", "Received", "References made to this document"]], "both",
-        function (v) { draw.direction = v; scheduleDraw(); }),
+        function (v) { draw.direction = v; selectionChanged(); }),
       el("div", { class: "kv-opt" }, [el("span", { text: "Labels" }), labelBoxes]),
       segmented("mode", "View", [["2d", "2D"], ["3d", "3D"]], "2d",
-        function (v) { draw.mode = v; exportBtn.textContent = "Export HTML (" + v.toUpperCase() + ")"; scheduleDraw(0); }),
-      exportBtn
+        function (v) { draw.mode = v; selectionChanged(); }),
+      el("div", { class: "kv-action" }, [
+        el("div", { class: "kv-status" }, [countLine, staleLine]),
+        el("div", { class: "kv-buttons" }, [generateBtn, abortBtn]),
+        exportBtn
+      ])
     ])
   ]);
 
   var graphBox = el("div", { class: "kv-graph" });
-  var emptyText = el("p", { text: "Tick documents in the list to draw them and the documents they connect to." });
+  var EMPTY_TEXT = "Select documents in the list, then press Generate graph to draw them and the documents they connect to.";
+  var emptyText = el("p", { text: EMPTY_TEXT });
   var empty = el("div", { class: "kv-empty" }, [emptyText]);
-  var busy = el("div", { class: "kv-busy", hidden: true, role: "status", text: "Drawing…" });
+  var busy = el("div", { class: "kv-busy", hidden: true, role: "status", text: "Generating…" });
   var sheet = el("main", { class: "kv-sheet" }, [graphBox, empty, busy]);
   root.appendChild(el("div", { class: "kv" }, [register, sheet]));
 
@@ -148,6 +173,7 @@
       page.items.forEach(function (doc) { list.appendChild(docRow(doc)); });
       listState.total = page.total;
       listState.offset += page.items.length;
+      updateSelectAllLabel();
       var left = page.total - listState.offset;
       more.hidden = left <= 0;
       moreBtn.textContent = left > PAGE
@@ -171,20 +197,53 @@
   statusSel.addEventListener("change", function () { listState.status = statusSel.value; loadList(true); });
   labelSel.addEventListener("change", function () { listState.label = labelSel.value; loadList(true); });
 
+  function syncRows() {
+    Array.prototype.forEach.call(list.querySelectorAll(".kv-doc"), function (row) {
+      var on = ticked.has(row.querySelector(".kv-id").textContent);
+      row.classList.toggle("is-ticked", on);
+      row.querySelector("input").checked = on;
+    });
+  }
+
   function clearTicks() {
     ticked.clear();
-    Array.prototype.forEach.call(list.querySelectorAll(".kv-doc"), function (row) {
-      row.classList.remove("is-ticked");
-      row.querySelector("input").checked = false;
-    });
+    syncRows();
+    selectNote.hidden = true;
     tickedChanged();
   }
 
+  // Select every document matching the list's current search and filters, loaded or not.
+  function selectAll() {
+    selectAllBtn.disabled = true;
+    getJson("/api/document-ids?" + query({ q: listState.q, status: listState.status, label: listState.label }))
+      .then(function (body) {
+        var before = ticked.size;
+        body.ids.forEach(function (id) { if (!ticked.has(id)) ticked.set(id, { id: id }); });
+        syncRows();
+        var added = ticked.size - before;
+        selectNote.textContent = added ? "Added " + plural(added, "document") : "All already selected";
+        selectNote.className = "kv-select-note";
+        selectNote.hidden = false;
+        tickedChanged();
+      })
+      .catch(function (err) {
+        selectNote.textContent = "Could not select all: " + err.message;
+        selectNote.className = "kv-select-note is-error";
+        selectNote.hidden = false;
+      })
+      .then(function () { selectAllBtn.disabled = false; });
+  }
+
+  function updateSelectAllLabel() {
+    var filtered = listState.q || listState.status || listState.label;
+    selectAllBtn.textContent = (filtered ? "Select all matching" : "Select all") +
+      " (" + listState.total.toLocaleString() + ")";
+    selectAllBtn.hidden = listState.total === 0;
+  }
+
   function tickedChanged() {
-    var n = ticked.size;
-    tickedLine.textContent = n ? plural(n, "document") + " ticked" : "Nothing ticked";
-    clearBtn.hidden = n === 0;
-    scheduleDraw();
+    clearBtn.hidden = ticked.size === 0;
+    selectionChanged();
   }
 
   // -- drawing ------------------------------------------------------------------------------
@@ -195,59 +254,112 @@
   function saveHash() {
     var params = selection();
     params.mode = draw.mode;
-    history.replaceState(null, "", ticked.size ? "#" + query(params) : location.pathname);
+    var keep = ticked.size && ticked.size <= MAX_HASH_STARTS;
+    history.replaceState(null, "", keep ? "#" + query(params) : location.pathname);
   }
 
-  function scheduleDraw(delay) {
-    clearTimeout(drawTimer);
-    drawTimer = setTimeout(redraw, delay === undefined ? 250 : delay);
+  // What the Generate button would draw now; compared with what is on screen.
+  function selectionKey() {
+    var params = selection();
+    params.start = params.start.slice().sort();
+    params.mode = draw.mode;
+    return JSON.stringify(params);
+  }
+
+  function blocker() {
+    if (!ticked.size) return "Select at least one document.";
+    if (draw.labels && !draw.labels.length) return "Tick at least one label to follow.";
+    return "";
+  }
+
+  // Called after any change to the selection or the drawing options. Never draws.
+  function selectionChanged() {
+    var n = ticked.size;
+    countLine.textContent = n ? plural(n, "document") + " selected" : "No documents selected";
+    exportBtn.textContent = "Export HTML (" + draw.mode.toUpperCase() + ")";
+    var why = blocker();
+    generateBtn.disabled = !!why || !!inFlight;
+    if (inFlight) staleLine.textContent = "";
+    else if (why && n) staleLine.textContent = why;
+    else if (view && drawnKey !== selectionKey()) staleLine.textContent = "Changed since last generated";
+    else staleLine.textContent = "";
+    staleLine.hidden = !staleLine.textContent;
+    exportBtn.disabled = !view || !!inFlight;
+    saveHash();
   }
 
   function showEmpty(text, isError) {
-    if (view) { filters = view.state(); view.destroy(); view = null; }
+    if (view) { filters = view.state(); view.destroy(); view = null; drawnKey = null; }
     emptyText.textContent = text;
     emptyText.className = isError ? "is-error" : "";
     empty.hidden = false;
-    exportBtn.disabled = true;
   }
 
-  function redraw() {
-    saveHash();
-    if (!ticked.size) {
-      showEmpty("Tick documents in the list to draw them and the documents they connect to.");
-      return;
-    }
-    if (draw.labels && !draw.labels.length) {
-      showEmpty("Tick at least one label to follow.");
-      return;
-    }
+  function setGenerating(controller, n) {
+    inFlight = controller;
+    busy.textContent = controller ? "Generating the graph for " + plural(n, "document") + "…" : "";
+    busy.hidden = !controller;
+    abortBtn.disabled = !controller;
+    generateBtn.textContent = controller ? "Generating…" : "Generate graph";
+    selectionChanged();
+  }
+
+  function generate() {
+    if (inFlight || blocker()) return;
     var seq = ++drawSeq;
-    busy.hidden = false;
-    getJson("/api/graph?" + query(selection())).then(function (data) {
+    var key = selectionKey();
+    var params = selection();
+    var mode = draw.mode;
+    var controller = new AbortController();
+    setGenerating(controller, params.start.length);
+    post("/api/graph", params, controller.signal).then(readJson).then(function (data) {
       if (seq !== drawSeq) return;
       if (view) { filters = view.state(); view.destroy(); }
       empty.hidden = true;
-      view = window.SimpleKG.mount(graphBox, data, { mode: draw.mode, initial: filters, findPlaceholder: "Find in this graph" });
-      exportBtn.disabled = false;
+      view = window.SimpleKG.mount(graphBox, data, { mode: mode, initial: filters, findPlaceholder: "Find in this graph" });
+      drawnKey = key;
     }).catch(function (err) {
-      if (seq === drawSeq) showEmpty("Could not draw the graph: " + err.message, true);
+      if (seq !== drawSeq) return;
+      if (err.name === "AbortError") return;
+      showEmpty("Could not generate the graph: " + err.message, true);
     }).then(function () {
-      if (seq === drawSeq) busy.hidden = true;
+      if (seq === drawSeq) setGenerating(null, 0);
     });
+  }
+
+  // Stop waiting for the graph being generated; whatever was on screen stays there.
+  function abortGeneration() {
+    if (!inFlight) return;
+    inFlight.abort();
+    drawSeq++;
+    setGenerating(null, 0);
+    staleLine.textContent = "Generation aborted";
+    staleLine.hidden = false;
   }
 
   function exportHtml() {
     if (!view) return;
     var state = view.state();
-    var params = selection();
-    params.mode = draw.mode;
+    var params = JSON.parse(drawnKey);  // export what is drawn, not what is ticked now
     params.hide_status = state.hideStatus;
     params.hide_label = state.hideLabels;
     params.hide_unconnected = state.hideUnconnected ? "1" : "";
-    var link = el("a", { href: "/api/export?" + query(params), download: "" });
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
+    exportBtn.disabled = true;
+    post("/api/export", params).then(function (r) {
+      if (!r.ok) return readJson(r);
+      var match = /filename="([^"]+)"/.exec(r.headers.get("Content-Disposition") || "");
+      return r.blob().then(function (blob) {
+        var url = URL.createObjectURL(blob);
+        var link = el("a", { href: url, download: match ? match[1] : "simple-kg.html" });
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+      });
+    }).catch(function (err) {
+      staleLine.textContent = "Could not export: " + err.message;
+      staleLine.hidden = false;
+    }).then(function () { exportBtn.disabled = !view || !!inFlight; });
   }
 
   // -- start --------------------------------------------------------------------------------
@@ -265,7 +377,6 @@
       var input = register.querySelector('input[name="' + name + '"][value="' + String(draw[name]) + '"]');
       if (input) input.checked = true;
     });
-    exportBtn.textContent = "Export HTML (" + draw.mode.toUpperCase() + ")";
     return Promise.resolve();
   }
 
@@ -277,7 +388,7 @@
         var on = Array.prototype.filter.call(labelBoxes.querySelectorAll("input"), function (i) { return i.checked; })
           .map(function (i) { return i.parentNode.textContent; });
         draw.labels = on.length === allLabels.length ? null : on;
-        scheduleDraw();
+        selectionChanged();
       });
       labelBoxes.appendChild(el("label", {}, [input, label]));
     });

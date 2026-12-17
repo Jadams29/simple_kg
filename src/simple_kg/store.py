@@ -191,6 +191,26 @@ def _iso(value: datetime | None) -> str | None:
     return value.isoformat() if value else None
 
 
+def _document_filter(
+    query: str | None, status: str | None, label: str | None
+) -> tuple[str, list[str | int | None]]:
+    """Build the WHERE clause and parameters shared by the viewer's document queries."""
+    where = "WHERE (? IS NULL OR d.status = ?)"
+    params: list[str | int | None] = [status, status]
+    if query:
+        escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        pattern = f"%{escaped}%"
+        where += r" AND (d.id LIKE ? ESCAPE '\' OR d.title LIKE ? ESCAPE '\')"
+        params += [pattern, pattern]
+    if label is not None:
+        where += (
+            " AND (EXISTS (SELECT 1 FROM json_each(d.own_labels) WHERE value = ?)"
+            " OR EXISTS (SELECT 1 FROM edges e WHERE e.target_id = d.id AND e.label = ?))"
+        )
+        params += [label, label]
+    return where, params
+
+
 class Store:
     """The SQLite file holding the graph. Use one Store per process; one writer at a time."""
 
@@ -589,11 +609,6 @@ class Store:
 
     # -- queries ---------------------------------------------------------------------
 
-    def document_ids(self) -> list[str]:
-        """Return every document ID, sorted."""
-        rows = self._conn.execute("SELECT id FROM documents ORDER BY id")
-        return [str(row["id"]) for row in rows]
-
     def references_from(self, doc_id: str, *, label: str | None = None) -> list[Reference]:
         """Return the outgoing references of a document, sorted by target then label.
 
@@ -755,19 +770,7 @@ class Store:
             The number of matching documents, and for each document on the page its id,
             title, status and reference counts out and in.
         """
-        where = "WHERE (? IS NULL OR d.status = ?)"
-        params: list[str | int | None] = [status, status]
-        if query:
-            escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-            pattern = f"%{escaped}%"
-            where += r" AND (d.id LIKE ? ESCAPE '\' OR d.title LIKE ? ESCAPE '\')"
-            params += [pattern, pattern]
-        if label is not None:
-            where += (
-                " AND (EXISTS (SELECT 1 FROM json_each(d.own_labels) WHERE value = ?)"
-                " OR EXISTS (SELECT 1 FROM edges e WHERE e.target_id = d.id AND e.label = ?))"
-            )
-            params += [label, label]
+        where, params = _document_filter(query, status, label)
         total = int(
             self._conn.execute(f"SELECT count(*) FROM documents d {where}", params).fetchone()[0]
         )
@@ -789,6 +792,27 @@ class Store:
             for r in rows
         ]
         return total, items
+
+    def document_ids(
+        self,
+        *,
+        query: str | None = None,
+        status: str | None = None,
+        label: str | None = None,
+    ) -> list[str]:
+        """Return the ID of every document matching the viewer's list filters, sorted.
+
+        Args:
+            query: Only documents whose ID or title contains this text (any case).
+            status: Only "ingested" or only "referenced" documents.
+            label: Only documents carrying this label (own or from incoming references).
+
+        Returns:
+            The matching document IDs, in the same order as document_page.
+        """
+        where, params = _document_filter(query, status, label)
+        rows = self._conn.execute(f"SELECT d.id FROM documents d {where} ORDER BY d.id", params)
+        return [str(r["id"]) for r in rows]
 
     def stats(self) -> dict[str, Any]:
         """Return totals: documents by status, references, labels, overlaps and the last run."""

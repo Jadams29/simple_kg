@@ -29,18 +29,27 @@ simple-kg serve [--port 8765] [--no-browser]
     - Every document in the database, loaded a page at a time (fine for 40,000+).
     - Search by ID or title; filter by label and by processed / referenced-only.
     - Each row: ID, title, status colour, number of references out and in.
-    - Tick documents to draw; "Clear" unticks all.
+    - Tick documents to select them; "Clear" unticks all.
+    - "Select all" selects every document matching the current search and filters, loaded or not.
 - **Drawing options**: hops (default 1), direction (references made, received, or both; default both),
   labels to follow (default all), and a 2D / 3D switch.
-- **Right side: the graph**, drawn for the ticked documents plus everything within the chosen hops, as
+- **Generate graph** draws the graph for the current selection and options. Nothing redraws on its own:
+  selecting documents or changing an option only updates the selected-documents count shown next to
+  the button and marks the graph on screen as out of date.
+- **Abort generation** cancels a graph still being generated; the previous graph (if any) stays.
+- **Right side: the graph**, drawn for the selected documents plus everything within the chosen hops, as
   described in §4 "What the graph shows". Ticked documents are outlined so they stand out.
 - If a selection would draw more than 5,000 documents, the nearest are kept (fewest hops first, then
   most connections) and the page says how many were left out.
-- **Export HTML** button: downloads an interactive 2D or 3D HTML file (§4), in the current mode,
+- **Export HTML** button: downloads an interactive 2D or 3D HTML file (§4), in the mode it was generated in,
   containing exactly the graph drawn in the viewer: the same documents, references and details, with the
   current filters applied. Not a picture: the file can be rotated, zoomed, clicked, searched and filtered.
   Example: tick A and B; the viewer draws A, B and the documents they reference or are referenced by
   (1 step out); the export contains those same documents and nothing else.
+- **Requests**: GET everywhere; `/api/graph` and `/api/export` also accept POST with the same
+  parameters as a form body (up to 8 MB), so a selection of thousands of documents fits.
+  `/api/document-ids` returns every ID matching the list filters, for "Select all".
+  POST never changes the database either.
 - **Security**: only accepts connections from this computer and only answers requests addressed to
   `localhost`/`127.0.0.1` (blocks a known browser trick for reaching local servers from websites).
 

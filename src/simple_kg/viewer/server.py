@@ -34,6 +34,8 @@ _log = logging.getLogger(__name__)
 DEFAULT_PORT = 8765
 MAX_HOPS = 10
 MAX_PAGE = 500
+MAX_BODY = 8 * 1024 * 1024
+_FORM = "application/x-www-form-urlencoded"
 _LOCAL_HOSTS = {"127.0.0.1", "localhost"}
 _ASSETS: dict[str, str] = {
     "graph.css": "text/css; charset=utf-8",
@@ -57,6 +59,14 @@ class BadRequest(ValueError):
 
 class NotFound(LookupError):
     """The requested thing does not exist (answered with 404)."""
+
+
+class _Refused(Exception):
+    """A POST the server will not read; carries the status to answer with."""
+
+    def __init__(self, status: HTTPStatus, message: str) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 def _one(params: dict[str, list[str]], name: str, default: str | None = None) -> str | None:
@@ -84,13 +94,29 @@ def _choice(params: dict[str, list[str]], name: str, choices: tuple[str, ...], d
     return value
 
 
+def _list_filters(params: dict[str, list[str]]) -> dict[str, str | None]:
+    """Read the document list filters (q, status, label) shared by the list endpoints."""
+    status = _one(params, "status") or None
+    if status not in (None, "ingested", "referenced"):
+        raise BadRequest("status must be ingested or referenced")
+    return {
+        "query": _one(params, "q") or None,
+        "status": status,
+        "label": _one(params, "label") or None,
+    }
+
+
 def _filename(mode: str, starts: list[str]) -> str:
     name = starts[0] + (f"-and-{len(starts) - 1}-more" if len(starts) > 1 else "")
     return f"simple-kg-{mode}-{re.sub(r'[^A-Za-z0-9._-]', '_', name)}.html"
 
 
 class _Handler(BaseHTTPRequestHandler):
-    """Answers GET requests from the viewer page; refuses everything else."""
+    """Answers GET requests from the viewer page, and POST for the graph and export.
+
+    POST carries the same form parameters as GET in its body, so a selection of thousands of
+    documents does not run into the URL length limit. Neither method changes the database.
+    """
 
     server_version = "simple-kg"
     protocol_version = "HTTP/1.1"
@@ -138,27 +164,66 @@ class _Handler(BaseHTTPRequestHandler):
 
     # -- methods --------------------------------------------------------------------------
 
+    def _routes(self) -> dict[str, Callable[[dict[str, list[str]]], None]]:
+        return {
+            "/": self._page,
+            "/api/info": self._info,
+            "/api/documents": self._documents,
+            "/api/document-ids": self._document_ids,
+            "/api/graph": self._graph,
+            "/api/export": self._export,
+        }
+
     def do_GET(self) -> None:
         """Route a GET request."""
         if not self._host_ok():
             self._error(HTTPStatus.FORBIDDEN, "this server only answers requests to localhost")
             return
         url = urlsplit(self.path)
-        params = parse_qs(url.query)
-        routes: dict[str, Callable[[dict[str, list[str]]], None]] = {
-            "/": self._page,
-            "/api/info": self._info,
-            "/api/documents": self._documents,
-            "/api/graph": self._graph,
-            "/api/export": self._export,
-        }
+        self._dispatch(url.path, parse_qs(url.query))
+
+    def do_POST(self) -> None:
+        """Route a POST to the graph or export, reading its form body as extra parameters."""
+        if not self._host_ok():
+            self._error(HTTPStatus.FORBIDDEN, "this server only answers requests to localhost")
+            return
+        url = urlsplit(self.path)
+        if url.path not in ("/api/graph", "/api/export"):
+            self._refuse()
+            return
         try:
-            if url.path.startswith("/assets/"):
-                self._asset(url.path.removeprefix("/assets/"))
-            elif url.path in routes:
-                routes[url.path](params)
+            body = self._form_body()
+        except _Refused as exc:
+            self.close_connection = True
+            self._error(exc.status, str(exc))
+            return
+        params = parse_qs(url.query)
+        for name, values in parse_qs(body).items():
+            params.setdefault(name, []).extend(values)
+        self._dispatch(url.path, params)
+
+    def _form_body(self) -> str:
+        """Read a POST body, which must be a form of at most MAX_BODY bytes."""
+        content_type = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if content_type != _FORM:
+            raise _Refused(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, f"send the parameters as {_FORM}")
+        try:
+            length = int(self.headers.get("Content-Length") or "")
+        except ValueError:
+            raise _Refused(HTTPStatus.LENGTH_REQUIRED, "Content-Length is required") from None
+        if not 0 <= length <= MAX_BODY:
+            raise _Refused(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "the request is too large")
+        return self.rfile.read(length).decode("utf-8", errors="replace")
+
+    def _dispatch(self, path: str, params: dict[str, list[str]]) -> None:
+        routes = self._routes()
+        try:
+            if path.startswith("/assets/"):
+                self._asset(path.removeprefix("/assets/"))
+            elif path in routes:
+                routes[path](params)
             else:
-                raise NotFound(f"no page at {url.path}")
+                raise NotFound(f"no page at {path}")
         except BadRequest as exc:
             self._error(HTTPStatus.BAD_REQUEST, str(exc))
         except NotFound as exc:
@@ -174,7 +239,7 @@ class _Handler(BaseHTTPRequestHandler):
     def _refuse(self) -> None:
         self._error(_NOT_ALLOWED, "the viewer is read-only")
 
-    do_POST = do_PUT = do_DELETE = do_PATCH = do_OPTIONS = _refuse
+    do_PUT = do_DELETE = do_PATCH = do_OPTIONS = _refuse
 
     # -- routes ---------------------------------------------------------------------------
 
@@ -200,18 +265,18 @@ class _Handler(BaseHTTPRequestHandler):
         )
 
     def _documents(self, params: dict[str, list[str]]) -> None:
-        status = _one(params, "status") or None
-        if status not in (None, "ingested", "referenced"):
-            raise BadRequest("status must be ingested or referenced")
         with Store(self.db_path, read_only=True) as store:
             total, items = store.document_page(
-                query=_one(params, "q") or None,
-                status=status,
-                label=_one(params, "label") or None,
+                **_list_filters(params),
                 offset=_int(params, "offset", 0, 0, 10**9),
                 limit=_int(params, "limit", 100, 1, MAX_PAGE),
             )
         self._json({"total": total, "items": items})
+
+    def _document_ids(self, params: dict[str, list[str]]) -> None:
+        with Store(self.db_path, read_only=True) as store:
+            ids = store.document_ids(**_list_filters(params))
+        self._json({"ids": ids})
 
     def _select(self, params: dict[str, list[str]], store: Store) -> Any:
         raw = [s for s in params.get("start", []) if s.strip()]

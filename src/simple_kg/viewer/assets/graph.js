@@ -138,7 +138,8 @@
     var titleblock = el("div", { class: "skg-titleblock", "aria-label": "About this graph" }, [
       el("div", { class: "skg-tb-cell skg-tb-title" }, [
         el("strong", { text: "Reference graph" }),
-        el("span", { text: starts.length ? "Centred on " + starts.join(", ") : "" })
+        el("span", { text: starts.length ? "Centred on " + starts.slice(0, 3).join(", ") +
+          (starts.length > 3 ? " and " + (starts.length - 3).toLocaleString() + " more" : "") : "" })
       ]),
       cell("Showing", showing, true),
       cell("View", el("b", { text: mode === "3d" ? "3D" : "2D" })),

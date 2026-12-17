@@ -1,8 +1,8 @@
 <!-- docs/guide/viewer.md -->
 # Graph viewer
 
-`simple-kg serve` opens the viewer in your browser. Tick documents in the list and the graph around
-them is drawn straight away. **Export HTML** saves that graph as one file you can give to anyone: it
+`simple-kg serve` opens the viewer in your browser. Select documents in the list, then press
+**Generate graph** to draw the graph around them. **Export HTML** saves that graph as one file you can give to anyone: it
 opens by double-clicking and works without internet.
 
 ```bash
@@ -20,9 +20,11 @@ Stop it with Ctrl+C. The viewer only answers this computer and never changes the
 - Search by ID or title; filter by processed / referenced-only and by label.
 - Each row shows the status dot, ID, title, and how many references the document makes (**Out**)
   and receives (**In**).
-- Tick documents to draw them; **Clear** unticks them all. Ticks are kept while you search.
+- Tick documents to select them; **Clear** unticks them all. Ticks are kept while you search.
+- **Select all (N)** selects every document matching the current search and filters, including
+  the ones not loaded into the list yet. With no search or filter that is the whole database.
 
-## Drawing options (bottom left)
+## Drawing options and Generate (bottom left)
 
 | Option | Meaning |
 |---|---|
@@ -31,7 +33,15 @@ Stop it with Ctrl+C. The viewer only answers this computer and never changes the
 | Labels | Which reference labels to follow |
 | View | 2D or 3D |
 
-The address bar keeps your selection, so a refresh or a bookmark draws the same graph.
+Nothing is drawn until you press **Generate graph**. Ticking documents or changing an option does
+not redraw: the count above the button ("1,240 documents selected") shows what will be drawn, and
+"Changed since last generated" appears when the graph on screen no longer matches your choices.
+
+**Abort generation** stops a graph that is still being generated, for example after selecting the
+wrong documents or too many. Whatever was on screen before stays there.
+
+The address bar keeps your selection (up to 200 documents), so a refresh or a bookmark restores
+the same choices; press **Generate graph** to draw them.
 If more than 5,000 documents are in reach, the nearest and most connected are kept and the title
 block says how many were left out.
 
@@ -54,7 +64,7 @@ In 3D: left-drag rotates, the wheel zooms, right-drag pans.
 
 ## Export HTML
 
-**Export HTML** downloads the graph on screen as `simple-kg-2d-….html` or `simple-kg-3d-….html`.
+**Export HTML** downloads the graph on screen (the last one generated) as `simple-kg-2d-….html` or `simple-kg-3d-….html`.
 It holds exactly what is drawn (the same documents and references, with your hidden layers left out)
 and nothing else from the database. The file is fully interactive: zoom, rotate, click, search and
 filter all work. A 2D file is about 0.3 MB plus the data; a 3D file about 1.6 MB plus the data.
@@ -64,5 +74,6 @@ labels=None, mode="2d")` writes the same kind of file.
 
 ## Very large collections
 
-The viewer draws the neighbourhood of the documents you tick, not all 40,000 at once. For a picture
+The viewer draws the neighbourhood of the documents you select. **Select all** works, but at most
+5,000 documents are drawn and a graph that size is slow to settle. For a picture
 of the whole collection, export GraphML (`simple-kg export -o graph.graphml`) and open it in Gephi.

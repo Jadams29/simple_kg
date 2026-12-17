@@ -76,6 +76,14 @@ def test_document_page_filters(store: Store) -> None:
     assert page_ids(store, label="dbr") == (1, [DBR])
 
 
+def test_document_ids_lists_every_match_with_the_page_filters(store: Store) -> None:
+    assert store.document_ids() == [A, B, C, D, E, DBR]
+    assert store.document_ids(status="referenced") == [D, DBR]
+    assert store.document_ids(query="pump") == [A]
+    assert store.document_ids(label="dbr") == [DBR]
+    assert store.document_ids(query="%") == []
+
+
 # -- export filters (what is drawn) -------------------------------------------------------------
 
 
@@ -119,6 +127,17 @@ class Client:
     def json(self, path: str) -> tuple[int, Any]:
         status, _, body = self.get(path)
         return status, json.loads(body)
+
+    def post(
+        self, path: str, form: str, *, content_type: str = "application/x-www-form-urlencoded"
+    ) -> tuple[int, dict[str, str], bytes]:
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        headers = {"Host": f"127.0.0.1:{self.port}", "Content-Type": content_type}
+        conn.request("POST", path, body=form.encode(), headers=headers)
+        response = conn.getresponse()
+        body = response.read()
+        conn.close()
+        return response.status, {k.lower(): v for k, v in response.getheaders()}, body
 
 
 @pytest.fixture
@@ -178,6 +197,47 @@ def test_graph(client: Client) -> None:
     assert [n["id"] for n in graph["nodes"]] == [A, D]
 
 
+def test_document_ids(client: Client) -> None:
+    status, body = client.json("/api/document-ids")
+    assert (status, body) == (200, {"ids": [A, B, C, D, E, DBR]})
+    _, body = client.json("/api/document-ids?status=ingested&q=p")
+    assert body == {"ids": [A]}
+    _, body = client.json("/api/document-ids?label=dbr")
+    assert body == {"ids": [DBR]}
+    assert client.get("/api/document-ids?status=other")[0] == 400
+
+
+def test_graph_by_post_takes_the_selection_from_the_body(client: Client) -> None:
+    status, _, body = client.post("/api/graph", f"start={A}&start={D}&hops=0")
+    assert status == 200
+    assert [n["id"] for n in json.loads(body)["nodes"]] == [A, D]
+    many = "&".join(f"start={A}" for _ in range(8000))  # well past the 64 KB URL limit
+    status, _, body = client.post("/api/graph", many + "&hops=0")
+    assert (status, [n["id"] for n in json.loads(body)["nodes"]]) == (200, [A])
+    assert client.post("/api/graph", "hops=1")[0] == 400
+
+
+def test_export_by_post(client: Client) -> None:
+    status, headers, body = client.post("/api/export", f"start={A}&mode=2d")
+    assert status == 200
+    assert headers["content-disposition"] == f'attachment; filename="simple-kg-2d-{A}.html"'
+    assert A in body.decode()
+
+
+def test_post_is_refused_elsewhere_and_for_other_bodies(client: Client) -> None:
+    for path in ("/", "/api/info", "/api/documents", "/api/document-ids", "/assets/graph.js"):
+        assert client.post(path, "")[0] == 405
+    assert client.post("/api/graph", f"start={A}", content_type="application/json")[0] == 415
+    conn = http.client.HTTPConnection("127.0.0.1", client.port, timeout=10)
+    conn.putrequest("POST", "/api/graph", skip_host=True)
+    conn.putheader("Host", f"127.0.0.1:{client.port}")
+    conn.putheader("Content-Type", "application/x-www-form-urlencoded")
+    conn.putheader("Content-Length", str(8 * 1024 * 1024 + 1))
+    conn.endheaders()  # the body is never sent: the server answers from the header alone
+    assert conn.getresponse().status == 413
+    conn.close()
+
+
 def test_graph_errors(client: Client) -> None:
     status, error = client.json("/api/graph?start=999Z9999")
     assert (status, error) == (404, {"error": "unknown document 999Z9999"})
@@ -211,9 +271,12 @@ def test_refuses_other_hosts(client: Client) -> None:
 
 def test_never_changes_the_database(kg: KnowledgeGraph, client: Client) -> None:
     before = hashlib.sha256(kg.db_path.read_bytes()).hexdigest()
-    for method in ("POST", "PUT", "DELETE", "PATCH"):
+    for method in ("PUT", "DELETE", "PATCH"):
         assert client.get("/api/graph", method=method)[0] == 405
     client.get(f"/api/graph?start={A}&hops=3")
+    client.post("/api/graph", f"start={A}&hops=3")
     client.get(f"/api/export?start={A}")
+    client.post("/api/export", f"start={A}")
+    client.get("/api/document-ids")
     client.get("/api/documents?q=a")
     assert hashlib.sha256(kg.db_path.read_bytes()).hexdigest() == before
